@@ -36,6 +36,7 @@ stage-02-mongodb-crud-aggregation-indexing/
 │   ├── 08-explain-performance.js 50,000 documents: COLLSCAN vs IXSCAN, ESR, covered queries
 │   └── 09-schema-validation.js   $jsonSchema validators
 ├── docs/
+│   ├── collections-diagram.md    the 6 collections, embedded parts and references, as an ER-style diagram
 │   ├── 00-crud-basics.md         START HERE: CRUD syntax and every operator, one at a time, on the sample data
 │   ├── 01-crud-cheatsheet.md     syntax + 35 live CRUD queries (purpose, Compass filter, expected result)
 │   ├── 02-aggregation-guide.md   syntax + 14 live pipelines

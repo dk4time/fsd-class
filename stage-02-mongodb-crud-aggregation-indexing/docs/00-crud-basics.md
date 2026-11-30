@@ -34,6 +34,8 @@ A request, shortened (see the full one in Compass):
 }
 ```
 
+How the collections link to each other (who refers to whom, what is embedded) is drawn in [collections-diagram.md](collections-diagram.md).
+
 Three differences from SQL that matter from the first query:
 
 1. **A document can hold objects and arrays** (`createdBy`, `sla`, `history`). SQL would need extra tables and joins.
