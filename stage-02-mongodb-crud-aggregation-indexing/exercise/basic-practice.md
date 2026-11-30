@@ -1,55 +1,47 @@
 # Stage 2 · Basic Practice: CRUD, Aggregation, Indexes, Transactions
 
-Short exercises on a small shop database, one topic at a time. Do these **before** [practice.md](practice.md), which uses the bigger approval-workflow data.
+Short exercises on the approval-workflow sample data, one topic at a time. Do these **before** [practice.md](practice.md), which has longer, harder exercises on the same data.
 
 - Syntax help: [docs/00-crud-basics.md](../docs/00-crud-basics.md) (CRUD), [02](../docs/02-aggregation-guide.md) (aggregation), [03](../docs/03-indexing-and-explain.md) (indexes), [04](../docs/04-transactions-optional.md) (transactions). Each part below also starts with a short syntax reminder.
-- Run the answers in **mongosh** or the **`>_ MONGOSH`** panel in Compass.
-- Try each question first, then open **Answer** to check. Every answer was run on this data, and its result is shown.
+- Run the answers in **mongosh** (`use approval_workflow`) or the **`>_ MONGOSH`** panel in Compass.
+- Try each question first, then open **Answer** to check. Every answer was run on the sample data, and its result is shown.
 - Keep a chain like `.sort(...).limit(...)` on the **same line** as `find(...)` when you paste.
 
----
+## Setup (before each part)
 
-## Setup (run before each part)
+The data is the JSON in this stage's **`data/`** folder. From the `stage-02-mongodb-crud-aggregation-indexing` folder:
 
-The same 8 products as docs/00, plus 7 orders. Paste the whole block; paste it again whenever you want fresh data.
-
-```js
-use mongo_basics
-db.products.drop()
-db.products.insertMany([
-  { _id: 1, name: "Laptop",     category: "Electronics", price: 55000, stock: 10,   tags: ["computer", "office"],   rating: { avg: 4.5, count: 120 }, reviews: [{ user: "asha", stars: 5 }, { user: "ravi", stars: 4 }] },
-  { _id: 2, name: "Mouse",      category: "Electronics", price: 700,   stock: 150,  tags: ["computer", "accessory"], rating: { avg: 4.2, count: 340 }, reviews: [{ user: "meena", stars: 2 }, { user: "asha", stars: 4 }] },
-  { _id: 3, name: "Notebook",   category: "Stationery",  price: 60,    stock: 500,  tags: ["paper", "school"],       rating: { avg: 4.0, count: 80 } },
-  { _id: 4, name: "Pen",        category: "Stationery",  price: 20,    stock: 1000, tags: ["school"],                rating: { avg: 3.8, count: 200 } },
-  { _id: 5, name: "Desk Chair", category: "Furniture",   price: 8500,  stock: 0,    tags: ["office"],                rating: { avg: 4.6, count: 45 } },
-  { _id: 6, name: "Bookshelf",  category: "Furniture",   price: 6200,  stock: 7,    tags: ["home"] },
-  { _id: 7, name: "Headphones", category: "Electronics", price: 2500,  stock: 35,   tags: ["audio", "accessory"],    rating: { avg: 4.4, count: 210 }, discount: 10 },
-  { _id: 8, name: "Stapler",    category: "Stationery",  price: 250,   stock: 0,    tags: ["office", "school"],      rating: { avg: 3.5, count: 15 } }
-])
-db.orders.drop()
-db.orders.insertMany([
-  { _id: 101, productId: 2, customer: "asha",  qty: 2,  status: "DELIVERED", orderedAt: ISODate("2026-11-02T10:00:00Z") },
-  { _id: 102, productId: 4, customer: "ravi",  qty: 10, status: "DELIVERED", orderedAt: ISODate("2026-11-05T09:30:00Z") },
-  { _id: 103, productId: 1, customer: "asha",  qty: 1,  status: "SHIPPED",   orderedAt: ISODate("2026-11-20T14:00:00Z") },
-  { _id: 104, productId: 7, customer: "meena", qty: 1,  status: "DELIVERED", orderedAt: ISODate("2026-11-21T11:15:00Z") },
-  { _id: 105, productId: 3, customer: "ravi",  qty: 5,  status: "CANCELLED", orderedAt: ISODate("2026-11-25T16:45:00Z") },
-  { _id: 106, productId: 2, customer: "meena", qty: 1,  status: "PLACED",    orderedAt: ISODate("2026-11-28T08:00:00Z") },
-  { _id: 107, productId: 4, customer: "asha",  qty: 20, status: "PLACED",    orderedAt: ISODate("2026-12-01T12:00:00Z") }
-])
+```bash
+mongosh scripts/00-reset-data.js
 ```
 
-**Result:** 8 products and 7 orders. `productId` in an order is the `_id` of a product.
+**Result:** 7 users, 13 requests, 61 audit_logs, 1 workflow_config, 1 counters. Run it again **before each part** (A, B, C, D) so your results match the ones shown. (Compass only? Import the five `data/*.json` files into the `approval_workflow` database: see docs/00, section 2.)
 
-| `_id` | Product | Category | Price | Stock | Tags |
+| Name | Role | `_id` |
+|---|---|---|
+| Priya Sharma | ADMIN | `ObjectId("6744b0a1f1a2b3c4d5e6f001")` |
+| Ravi Kumar | REVIEWER | `ObjectId("6744b0a1f1a2b3c4d5e6f002")` |
+| Meena Iyer | REVIEWER | `ObjectId("6744b0a1f1a2b3c4d5e6f003")` |
+| Asha Nair | USER | `ObjectId("6744b0a1f1a2b3c4d5e6f004")` |
+| Karthik Raj | USER | `ObjectId("6744b0a1f1a2b3c4d5e6f005")` |
+| Divya Menon | USER | `ObjectId("6744b0a1f1a2b3c4d5e6f006")` |
+| Suresh Babu | USER (inactive) | `ObjectId("6744b0a1f1a2b3c4d5e6f007")` |
+
+| Request | Owner | Category | Priority | Status | Reviewer |
 |---|---|---|---|---|---|
-| 1 | Laptop | Electronics | 55000 | 10 | computer, office |
-| 2 | Mouse | Electronics | 700 | 150 | computer, accessory |
-| 3 | Notebook | Stationery | 60 | 500 | paper, school |
-| 4 | Pen | Stationery | 20 | 1000 | school |
-| 5 | Desk Chair | Furniture | 8500 | 0 | office |
-| 6 | Bookshelf | Furniture | 6200 | 7 | home |
-| 7 | Headphones | Electronics | 2500 | 35 | audio, accessory |
-| 8 | Stapler | Stationery | 250 | 0 | office, school |
+| 000001 | Asha | IT | MEDIUM | CLOSED (archived) | Ravi |
+| 000002 | Asha | HR | LOW | REJECTED | Meena |
+| 000003 | Asha | IT | MEDIUM | PENDING | Ravi |
+| 000004 | Asha | PROCUREMENT | LOW | DRAFT | — |
+| 000005 | Karthik | IT | CRITICAL | ESCALATED | Meena |
+| 000006 | Karthik | GENERAL | MEDIUM | APPROVED | Meena |
+| 000007 | Karthik | PROCUREMENT | LOW | DRAFT (deleted) | — |
+| 000008 | Divya | FINANCE | HIGH | CLOSED | Ravi |
+| 000009 | Divya | HR | HIGH | PENDING | Meena |
+| 000010 | Divya | FINANCE | MEDIUM | DRAFT | — |
+| 000011 | Suresh | FINANCE | LOW | CLOSED | Ravi |
+| 000012 | Asha | GENERAL | HIGH | CLOSED | Meena |
+| 000013 | Karthik | IT | LOW | REJECTED | Ravi |
 
 ---
 
@@ -65,127 +57,137 @@ deleteOne(filter)           deleteMany(filter)
 operators: $eq $ne $gt $gte $lt $lte $in $nin · $and $or $not · $exists · $all $size $elemMatch · $regex
 ```
 
-Run the setup, then do A1–A12 **in order** (some answers build on the one before).
+Reset, then do A1–A12 **in order** (some answers build on the one before).
 
-**A1.** Add a product: Marker, Stationery, price 45, stock 200, tags `school` and `office`, with `_id: 9`. Then read it back.
+**A1.** Karthik creates a DRAFT: `REQ-2026-000014`, "Ergonomic keyboard", category HR, priority LOW, not deleted, version 0, created now. Insert it, then read it back by its request number.
 <details><summary>Answer</summary>
 
 ```js
-db.products.insertOne({ _id: 9, name: "Marker", category: "Stationery", price: 45, stock: 200, tags: ["school", "office"] })
-db.products.findOne({ _id: 9 })
+db.requests.insertOne({
+  requestNo: "REQ-2026-000014", title: "Ergonomic keyboard", category: "HR", priority: "LOW", status: "DRAFT",
+  createdBy: { userId: ObjectId("6744b0a1f1a2b3c4d5e6f005"), name: "Karthik Raj" },
+  deleted: false, archived: false, createdAt: new Date(), updatedAt: new Date(), version: 0
+})
+db.requests.findOne({ requestNo: "REQ-2026-000014" }, { _id: 0, requestNo: 1, title: 1, status: 1, "createdBy.name": 1 })
 ```
-**Result:** `{ acknowledged: true, insertedId: 9 }`, then the Marker document.
+**Result:** `{ acknowledged: true, insertedId: ObjectId('...') }`, then `{ requestNo: 'REQ-2026-000014', title: 'Ergonomic keyboard', status: 'DRAFT', createdBy: { name: 'Karthik Raj' } }`.
 </details>
 
-**A2.** Add two orders in one call: `_id` 108, Bookshelf (product 6), customer `divya`, qty 1, status `PLACED`; and `_id` 109, Marker (product 9), customer `divya`, qty 3, status `PLACED`. Both with the current date in `orderedAt`.
+**A2.** Add two users in one call: Nisha Pillai (`nisha.reviewer@approvalflow.test`, REVIEWER) and Rahul Verma (`rahul@approvalflow.test`, USER). Both active, `activeRequestCount: 0`. How many users are there now?
 <details><summary>Answer</summary>
 
 ```js
-db.orders.insertMany([
-  { _id: 108, productId: 6, customer: "divya", qty: 1, status: "PLACED", orderedAt: new Date() },
-  { _id: 109, productId: 9, customer: "divya", qty: 3, status: "PLACED", orderedAt: new Date() }
+db.users.insertMany([
+  { name: "Nisha Pillai", email: "nisha.reviewer@approvalflow.test", role: "REVIEWER", active: true, activeRequestCount: 0, createdAt: new Date() },
+  { name: "Rahul Verma",  email: "rahul@approvalflow.test",          role: "USER",     active: true, activeRequestCount: 0, createdAt: new Date() }
 ])
+db.users.countDocuments()
 ```
-**Result:** `{ acknowledged: true, insertedIds: { '0': 108, '1': 109 } }`
+**Result:** two new `insertedIds`, then `9`.
 </details>
 
-**A3.** Products that are in stock but running low (stock from 1 to 50): name and stock only, without `_id`, lowest stock first.
+**A3.** Requests **submitted** in October 2026: request number and submission date, oldest first.
 <details><summary>Answer</summary>
 
 ```js
-db.products.find({ stock: { $gte: 1, $lte: 50 } }, { _id: 0, name: 1, stock: 1 }).sort({ stock: 1 })
+db.requests.find({ submittedAt: { $gte: ISODate("2026-10-01"), $lt: ISODate("2026-11-01") } }, { _id: 0, requestNo: 1, submittedAt: 1 }).sort({ submittedAt: 1 })
 ```
-**Result:** Bookshelf 7, Laptop 10, Headphones 35. (`$gte: 1` leaves out the two products with stock 0.)
+**Result:** 000001 (Oct 5), 000011 (Oct 8), 000002 (Oct 20), 000013 (Oct 25).
 </details>
 
-**A4.** Electronics **or** Furniture products that cost less than 7000. Names only.
+**A4.** HIGH or CRITICAL requests that are **not** CLOSED.
 <details><summary>Answer</summary>
 
 ```js
-db.products.find({ category: { $in: ["Electronics", "Furniture"] }, price: { $lt: 7000 } }, { _id: 0, name: 1 })
+db.requests.find({ priority: { $in: ["HIGH", "CRITICAL"] }, status: { $ne: "CLOSED" } }, { _id: 0, requestNo: 1, priority: 1, status: 1 })
 ```
-**Result:** Mouse, Bookshelf, Headphones. (Laptop and Desk Chair cost 7000 or more.)
+**Result:** 000005 CRITICAL ESCALATED, 000009 HIGH PENDING. (000008 and 000012 are HIGH but CLOSED.)
 </details>
 
-**A5.** Products tagged `school` but **not** tagged `paper`.
+**A5.** Asha's requests (by her user id) that have left DRAFT: titles only.
 <details><summary>Answer</summary>
 
 ```js
-db.products.find({ tags: { $all: ["school"], $nin: ["paper"] } }, { _id: 0, name: 1 })
+db.requests.find({ "createdBy.userId": ObjectId("6744b0a1f1a2b3c4d5e6f004"), status: { $ne: "DRAFT" } }, { _id: 0, title: 1 })
 ```
-**Result:** Pen, Stapler, Marker. (The Notebook is tagged `paper`.)
-You cannot write `{ tags: "school", tags: { $ne: "paper" } }`: a JavaScript object keeps only the **last** `tags` key. Put both operators on one field, or use `$and`.
+**Result:** "Annual licence renewal for design tools", "Conference travel to Bengaluru", "New laptop for data team", "Access card for new joiner". (Her DRAFT 000004 is left out.)
 </details>
 
-**A6.** Page 2 of all products sorted by price, cheapest first, 3 per page. Name and price only.
+**A6.** Page 2 of the users list sorted by email, 4 per page. Name and email only, no `_id`.
 <details><summary>Answer</summary>
 
 ```js
-db.products.find({}, { _id: 0, name: 1, price: 1 }).sort({ price: 1 }).skip(3).limit(3)
+db.users.find({}, { _id: 0, name: 1, email: 1 }).sort({ email: 1 }).skip(4).limit(4)
 ```
-**Result:** Stapler 250, Mouse 700, Headphones 2500.
-(Page 1 is Pen, Marker, Notebook: the Marker from A1 is now in the list.)
+**Result:** Meena Iyer, Nisha Pillai, Rahul Verma, Ravi Kumar. (Page 1 is admin@, asha@, divya@, karthik@. Nisha and Rahul are the users from A2.)
 </details>
 
-**A7.** The Mouse goes on sale: set its price to 650 and add the tag `sale`, making sure `sale` is never added twice. Run your update twice and check.
+**A7.** Asha moves her DRAFT 000004 to category GENERAL. Write it as a **guarded update**: only her own request, only a DRAFT, only if not deleted; add 1 to `version` and set `updatedAt` from the server. Then run the same update on Karthik's **deleted** draft 000007 (with his id). Compare `matchedCount`.
 <details><summary>Answer</summary>
 
 ```js
-db.products.updateOne({ name: "Mouse" }, { $set: { price: 650 }, $addToSet: { tags: "sale" } })
-db.products.updateOne({ name: "Mouse" }, { $set: { price: 650 }, $addToSet: { tags: "sale" } })
-db.products.findOne({ name: "Mouse" }, { _id: 0, price: 1, tags: 1 })
+db.requests.updateOne(
+  { requestNo: "REQ-2026-000004", "createdBy.userId": ObjectId("6744b0a1f1a2b3c4d5e6f004"), status: "DRAFT", deleted: false },
+  { $set: { category: "GENERAL" }, $inc: { version: 1 }, $currentDate: { updatedAt: true } }
+)
+db.requests.updateOne(
+  { requestNo: "REQ-2026-000007", "createdBy.userId": ObjectId("6744b0a1f1a2b3c4d5e6f005"), status: "DRAFT", deleted: false },
+  { $set: { category: "GENERAL" }, $inc: { version: 1 }, $currentDate: { updatedAt: true } }
+)
 ```
-**Result:** first `modifiedCount: 1`, second `modifiedCount: 0` (nothing new to change), then `{ price: 650, tags: [ 'computer', 'accessory', 'sale' ] }`: `sale` only once. With `$push` it would be there twice.
+**Result:** first `matchedCount: 1, modifiedCount: 1`; second `matchedCount: 0`. 000007 is a DRAFT owned by Karthik, but it is **deleted**, so the `deleted: false` condition fails and nothing changes. The API would answer 404: a deleted request looks like it does not exist.
 </details>
 
-**A8.** Mark every out-of-stock product with `status: "OUT_OF_STOCK"`. How many changed?
+**A8.** Flag every request that breached its SLA with `needsReview: true`. How many changed?
 <details><summary>Answer</summary>
 
 ```js
-db.products.updateMany({ stock: 0 }, { $set: { status: "OUT_OF_STOCK" } })
+db.requests.updateMany({ "sla.breached": true }, { $set: { needsReview: true } })
 ```
-**Result:** `matchedCount: 2, modifiedCount: 2` (Desk Chair, Stapler).
+**Result:** `matchedCount: 2, modifiedCount: 2` (000005 and 000008).
 </details>
 
-**A9.** 20 Desk Chairs arrived: add 20 to its stock, remove its `status` field, and record the server time in `restockedAt`, all in one update.
+**A9.** The admin re-activates Suresh: set `active` to true, add 1 to `version`, and set `updatedAt` from the server, in one update. Read back `active` and `version`.
 <details><summary>Answer</summary>
 
 ```js
-db.products.updateOne({ name: "Desk Chair" }, { $inc: { stock: 20 }, $unset: { status: "" }, $currentDate: { restockedAt: true } })
-db.products.findOne({ name: "Desk Chair" }, { _id: 0, stock: 1, status: 1, restockedAt: 1 })
+db.users.updateOne({ email: "suresh@approvalflow.test" }, { $set: { active: true }, $inc: { version: 1 }, $currentDate: { updatedAt: true } })
+db.users.findOne({ email: "suresh@approvalflow.test" }, { _id: 0, active: 1, version: 1 })
 ```
-**Result:** `{ stock: 20, restockedAt: ISODate('<now>') }`. No `status` any more.
+**Result:** `{ active: true, version: 2 }`.
 </details>
 
-**A10.** Remove every review with fewer than 3 stars, from all products.
+**A10.** Tag every IT request with `it-budget` (never twice: run it twice). Then remove the tag again from the IT requests that are CLOSED.
 <details><summary>Answer</summary>
 
 ```js
-db.products.updateMany({}, { $pull: { reviews: { stars: { $lt: 3 } } } })
-db.products.findOne({ name: "Mouse" }, { _id: 0, reviews: 1 })
+db.requests.updateMany({ category: "IT" }, { $addToSet: { tags: "it-budget" } })
+db.requests.updateMany({ category: "IT" }, { $addToSet: { tags: "it-budget" } })
+db.requests.updateMany({ category: "IT", status: "CLOSED" }, { $pull: { tags: "it-budget" } })
+db.requests.find({ tags: "it-budget" }, { _id: 0, requestNo: 1 })
 ```
-**Result:** `matchedCount: 9, modifiedCount: 1`: all 9 products were checked, only the Mouse changed (meena's 2-star review removed). The Mouse now has `{ reviews: [ { user: 'asha', stars: 4 } ] }`.
+**Result:** first run `matchedCount: 4, modifiedCount: 4`; second run `modifiedCount: 0` (already tagged); the `$pull` changes 1 (000001, the only CLOSED IT request). Still tagged: 000003, 000005, 000013.
 </details>
 
-**A11.** Add a Globe (Home, price 1200, stock 5) **only if** there is no product called Globe yet. Run it twice: there must still be one Globe.
+**A11.** Notification settings should live in `workflow_config` with `_id: "NOTIFICATIONS"` and `emailEnabled: true`. Write **one** command that creates the document if it is missing and only sets the flag if it exists. Run it twice.
 <details><summary>Answer</summary>
 
 ```js
-db.products.updateOne({ name: "Globe" }, { $setOnInsert: { category: "Home", price: 1200, stock: 5 } }, { upsert: true })
-db.products.updateOne({ name: "Globe" }, { $setOnInsert: { category: "Home", price: 1200, stock: 5 } }, { upsert: true })
-db.products.countDocuments({ name: "Globe" })
+db.workflow_config.updateOne({ _id: "NOTIFICATIONS" }, { $set: { emailEnabled: true } }, { upsert: true })
+db.workflow_config.updateOne({ _id: "NOTIFICATIONS" }, { $set: { emailEnabled: true } }, { upsert: true })
+db.workflow_config.find({}, { _id: 1 })
 ```
-**Result:** first `upsertedCount: 1`, second `matchedCount: 1, upsertedCount: 0`, count `1`. The second run matched the Globe and `$setOnInsert` did nothing.
+**Result:** first run `insertedId: 'NOTIFICATIONS', upsertedCount: 1` (created); second run `matchedCount: 1, modifiedCount: 0` (already true). The collection now has `WORKFLOW` and `NOTIFICATIONS`.
 </details>
 
-**A12.** Delete every cancelled order. How many orders are left?
+**A12.** The yearly clean-up job permanently removes soft-deleted requests. Delete them, then count the requests left.
 <details><summary>Answer</summary>
 
 ```js
-db.orders.deleteMany({ status: "CANCELLED" })
-db.orders.countDocuments()
+db.requests.deleteMany({ deleted: true })
+db.requests.countDocuments()
 ```
-**Result:** `deletedCount: 1` (order 105), then `8` (7 + 2 from A2 − 1).
+**Result:** `deletedCount: 1` (000007), then `13` (13 + 1 from A1 − 1).
 </details>
 
 ---
@@ -197,146 +199,153 @@ db.orders.countDocuments()
 ```text
 db.coll.aggregate([ stage, stage, ... ])        each stage hands its output to the next
 { $match: filter }                              WHERE
-{ $group: { _id: "$field", n: { $sum: 1 }, total: { $sum: "$x" }, avg: { $avg: "$x" }, low: { $min: "$x" }, high: { $max: "$x" } } }
-{ $project: { _id: 0, name: 1, newField: { $multiply: ["$a", "$b"] } } }
+{ $group: { _id: "$field", n: { $sum: 1 }, total: { $sum: "$x" }, avg: { $avg: "$x" }, first: { $min: "$x" }, last: { $max: "$x" } } }
+{ $project: { _id: 0, name: 1, newField: { $size: "$array" } } }
 { $sort: { n: -1 } }   { $limit: 3 }   { $count: "name" }   { $unwind: "$arrayField" }
 { $lookup: { from: "other", localField: "a", foreignField: "b", as: "joined" } }
+{ $cond: [condition, valueIfTrue, valueIfFalse] }   inside $sum to count only some documents
 ```
 
-Run the setup first. These exercises change no data.
+Reset first. These exercises change no data.
 
-**B1.** How many products are there in each category?
+**B1.** How many users are there per role?
 <details><summary>Answer</summary>
 
 ```js
-db.products.aggregate([
-  { $group: { _id: "$category", products: { $sum: 1 } } },
-  { $sort: { products: -1, _id: 1 } }
+db.users.aggregate([
+  { $group: { _id: "$role", users: { $sum: 1 } } },
+  { $sort: { _id: 1 } }
 ])
 ```
-**Result:** Electronics 3, Stationery 3, Furniture 2.
-SQL: `SELECT category, COUNT(*) FROM products GROUP BY category`.
+**Result:** ADMIN 1, REVIEWER 2, USER 4.
+SQL: `SELECT role, COUNT(*) FROM users GROUP BY role`.
 </details>
 
-**B2.** For each category: the cheapest price, the most expensive price, and the average price rounded to whole rupees.
+**B2.** Per category: total requests (not deleted) and how many are still **open** (PENDING or ESCALATED). Most requests first.
 <details><summary>Answer</summary>
 
 ```js
-db.products.aggregate([
-  { $group: { _id: "$category", cheapest: { $min: "$price" }, dearest: { $max: "$price" }, avg: { $avg: "$price" } } },
-  { $project: { _id: 0, category: "$_id", cheapest: 1, dearest: 1, avgPrice: { $round: ["$avg", 0] } } },
-  { $sort: { category: 1 } }
+db.requests.aggregate([
+  { $match: { deleted: false } },
+  { $group: {
+      _id: "$category",
+      total: { $sum: 1 },
+      open: { $sum: { $cond: [{ $in: ["$status", ["PENDING", "ESCALATED"]] }, 1, 0] } } } },
+  { $sort: { total: -1, _id: 1 } }
 ])
 ```
 **Result:** 
 ```text
-{ category: 'Electronics', cheapest: 700,  dearest: 55000, avgPrice: 19400 }
-{ category: 'Furniture',   cheapest: 6200, dearest: 8500,  avgPrice: 7350 }
-{ category: 'Stationery',  cheapest: 20,   dearest: 250,   avgPrice: 110 }
+{ _id: 'IT',          total: 4, open: 2 }
+{ _id: 'FINANCE',     total: 3, open: 0 }
+{ _id: 'GENERAL',     total: 2, open: 0 }
+{ _id: 'HR',          total: 2, open: 1 }
+{ _id: 'PROCUREMENT', total: 1, open: 0 }
 ```
+(PROCUREMENT has 1 because the deleted draft 000007 is filtered out.)
+`$cond` inside `$sum` counts only the documents where the condition is true.
 </details>
 
-**B3.** The value of the stock in each category (price × stock, added up), highest first.
+**B3.** Per priority: how many requests, and the first and last date one was created.
 <details><summary>Answer</summary>
 
 ```js
-db.products.aggregate([
-  { $group: { _id: "$category", stockValue: { $sum: { $multiply: ["$price", "$stock"] } } } },
-  { $sort: { stockValue: -1 } }
+db.requests.aggregate([
+  { $group: { _id: "$priority", requests: { $sum: 1 }, first: { $min: "$createdAt" }, last: { $max: "$createdAt" } } },
+  { $sort: { _id: 1 } }
 ])
 ```
-**Result:** Electronics 742500, Stationery 50000, Furniture 43400. (Out-of-stock products add 0.)
+**Result:** 
+```text
+{ _id: 'CRITICAL', requests: 1, first: 2026-11-26, last: 2026-11-26 }
+{ _id: 'HIGH',     requests: 3, first: 2026-11-02, last: 2026-11-28 }
+{ _id: 'LOW',      requests: 5, first: 2026-10-08, last: 2026-11-28 }
+{ _id: 'MEDIUM',   requests: 4, first: 2026-10-05, last: 2026-11-29 }
+```
+(Dates shortened; the shell shows full `ISODate(...)` values.)
 </details>
 
-**B4.** Total quantity ordered by each customer, **ignoring cancelled orders**, biggest buyer first.
+**B4.** In `audit_logs`, how many entries are there for each `entityType`?
 <details><summary>Answer</summary>
 
 ```js
-db.orders.aggregate([
-  { $match: { status: { $ne: "CANCELLED" } } },
-  { $group: { _id: "$customer", totalQty: { $sum: "$qty" }, orders: { $sum: 1 } } },
-  { $sort: { totalQty: -1 } }
+db.audit_logs.aggregate([
+  { $group: { _id: "$entityType", entries: { $sum: 1 } } },
+  { $sort: { entries: -1 } }
 ])
 ```
-**Result:** asha 23 (3 orders), ravi 10 (1), meena 2 (2). Ravi's cancelled order (qty 5) is not counted.
-`$match` comes **first**, so cancelled orders never reach `$group` (and an index on `status` could be used).
+**Result:** REQUEST 41, USER 10, AUTH 9, CONFIG 1.
 </details>
 
-**B5.** The 3 most used tags, with how many products use each.
+**B5.** Who performed the most workflow steps? Unwind `history` and count entries per person (name), top 3.
 <details><summary>Answer</summary>
 
 ```js
-db.products.aggregate([
-  { $unwind: "$tags" },
-  { $group: { _id: "$tags", products: { $sum: 1 } } },
-  { $sort: { products: -1, _id: 1 } },
+db.requests.aggregate([
+  { $unwind: "$history" },
+  { $group: { _id: "$history.performedBy.name", steps: { $sum: 1 } } },
+  { $sort: { steps: -1, _id: 1 } },
   { $limit: 3 }
 ])
 ```
-**Result:** office 3, school 3, accessory 2. (`_id: 1` in `$sort` decides the tie between accessory and computer, both 2.)
-`$unwind` turns one product with 2 tags into 2 documents, one per tag. Try the pipeline with only the first stage to see it.
+**Result:** Asha Nair 9, Karthik Raj 7, Divya Menon 5. (The users create and submit requests, so they have the most steps.)
+`$unwind` turns one request with 5 history entries into 5 documents. Run only the first stage to see it.
 </details>
 
-**B6.** Every order that is not cancelled, with the **product name** and the **line total** (qty × price).
+**B6.** Open DRAFTs (not deleted) with the **email** of their creator, which is stored in `users`, not in the request.
 <details><summary>Answer</summary>
 
 ```js
-db.orders.aggregate([
-  { $match: { status: { $ne: "CANCELLED" } } },
-  { $lookup: { from: "products", localField: "productId", foreignField: "_id", as: "product" } },
-  { $unwind: "$product" },
-  { $project: { _id: 1, customer: 1, product: "$product.name", qty: 1, lineTotal: { $multiply: ["$qty", "$product.price"] } } },
+db.requests.aggregate([
+  { $match: { status: "DRAFT", deleted: false } },
+  { $lookup: { from: "users", localField: "createdBy.userId", foreignField: "_id", as: "creator" } },
+  { $unwind: "$creator" },
+  { $project: { _id: 0, requestNo: 1, title: 1, creatorEmail: "$creator.email" } }
+])
+```
+**Result:** 000004 "Ergonomic chairs for support desk" → asha@approvalflow.test; 000010 "Training budget for cloud certification" → divya@approvalflow.test.
+`$lookup` returns an **array** (`creator: [ {...} ]`); `$unwind` turns it into one object so `$creator.email` works.
+</details>
+
+**B7.** Per reviewer: how many of their requests were approved and how many rejected (use `decision.outcome`).
+<details><summary>Answer</summary>
+
+```js
+db.requests.aggregate([
+  { $match: { "decision.outcome": { $exists: true } } },
+  { $group: {
+      _id: "$assignedReviewer.name",
+      approved: { $sum: { $cond: [{ $eq: ["$decision.outcome", "APPROVED"] }, 1, 0] } },
+      rejected: { $sum: { $cond: [{ $eq: ["$decision.outcome", "REJECTED"] }, 1, 0] } } } },
   { $sort: { _id: 1 } }
 ])
 ```
-**Result:** 
-```text
-{ _id: 101, customer: 'asha',  qty: 2,  product: 'Mouse',      lineTotal: 1400 }
-{ _id: 102, customer: 'ravi',  qty: 10, product: 'Pen',        lineTotal: 200 }
-{ _id: 103, customer: 'asha',  qty: 1,  product: 'Laptop',     lineTotal: 55000 }
-{ _id: 104, customer: 'meena', qty: 1,  product: 'Headphones', lineTotal: 2500 }
-{ _id: 106, customer: 'meena', qty: 1,  product: 'Mouse',      lineTotal: 700 }
-{ _id: 107, customer: 'asha',  qty: 20, product: 'Pen',        lineTotal: 400 }
-```
-`$lookup` always returns an **array** (`product: [ {...} ]`); `$unwind` turns it into a single object so `$product.price` works.
+**Result:** Meena Iyer: approved 2, rejected 1. Ravi Kumar: approved 2, rejected 2. (000008 is counted under Ravi as its assigned reviewer, although Priya made the decision.)
 </details>
 
-**B7.** Revenue per product from non-cancelled orders: the top 2.
+**B8.** Audit entries per month (`2026-10`, `2026-11`, ...), oldest first.
 <details><summary>Answer</summary>
 
 ```js
-db.orders.aggregate([
-  { $match: { status: { $ne: "CANCELLED" } } },
-  { $lookup: { from: "products", localField: "productId", foreignField: "_id", as: "product" } },
-  { $unwind: "$product" },
-  { $group: { _id: "$product.name", revenue: { $sum: { $multiply: ["$qty", "$product.price"] } } } },
-  { $sort: { revenue: -1 } },
-  { $limit: 2 }
-])
-```
-**Result:** Laptop 55000, Headphones 2500. (Mouse 2100 and Pen 600 come next.)
-</details>
-
-**B8.** Number of orders per month (`2026-11`, `2026-12`, ...), oldest month first.
-<details><summary>Answer</summary>
-
-```js
-db.orders.aggregate([
-  { $group: { _id: { $dateToString: { date: "$orderedAt", format: "%Y-%m" } }, orders: { $sum: 1 } } },
+db.audit_logs.aggregate([
+  { $group: { _id: { $dateToString: { date: "$at", format: "%Y-%m" } }, entries: { $sum: 1 } } },
   { $sort: { _id: 1 } }
 ])
 ```
-**Result:** `2026-11` → 6, `2026-12` → 1.
+**Result:** `2026-10` → 26, `2026-11` → 35.
 </details>
 
-**B9.** How many orders are still waiting (`PLACED`)? Use `$count`.
+**B9.** How many requests have **more than 3** history entries? Use `$count`.
 <details><summary>Answer</summary>
 
 ```js
-db.orders.aggregate([{ $match: { status: "PLACED" } }, { $count: "waiting" }])
+db.requests.aggregate([
+  { $match: { $expr: { $gt: [{ $size: "$history" }, 3] } } },
+  { $count: "longHistories" }
+])
 ```
-**Result:** `{ waiting: 2 }` (orders 106 and 107).
-Same number as `db.orders.countDocuments({ status: "PLACED" })`; `$count` is the pipeline way, useful at the end of a longer pipeline.
+**Result:** `{ longHistories: 4 }` (000001 and 000008 with 5 entries, 000011 and 000012 with 4).
+`$expr` lets a filter use an expression (here the array's size) instead of a stored value.
 </details>
 
 ---
@@ -349,13 +358,13 @@ Same number as `db.orders.countDocuments({ status: "PLACED" })`; `$count` is the
 db.coll.createIndex({ field: 1 })                     single field (1 = ascending, -1 = descending)
 db.coll.createIndex({ a: 1, b: -1 })                  compound: order matters (Equality, Sort, Range)
 db.coll.createIndex({ f: 1 }, { unique: true })       no two documents with the same value
-db.coll.createIndex({ at: 1 }, { expireAfterSeconds: 60 })   TTL: delete documents automatically
-db.coll.createIndex({ name: "text" })                 keyword search with $text
-db.coll.getIndexes()     db.coll.dropIndex("name_1")
+db.coll.createIndex({ at: 1 }, { expireAfterSeconds: 0 })    TTL: delete documents when "at" is reached
+db.coll.createIndex({ title: "text" })                keyword search with $text
+db.coll.getIndexes()     db.coll.dropIndex("status_1")
 db.coll.find(...).explain("executionStats")           how MongoDB ran the query
 ```
 
-Run the setup first (it drops the collections, so it also removes any indexes you made). Then paste this helper once; it prints the important parts of `explain()` on one line:
+Reset first (it drops the collections, so it also removes any indexes you made). Then paste this helper once; it prints the important parts of `explain()` on one line:
 
 ```js
 const planOf = (e) => { const out = []; const walk = (n) => { if (!n || typeof n !== "object") return; if (n.stage) out.push(n.indexName ? n.stage + "(" + n.indexName + ")" : n.stage); [n.queryPlan, n.inputStage].forEach(walk); (n.inputStages || []).forEach(walk); }; walk(e.queryPlanner.winningPlan); const s = e.executionStats; return { plan: out.join(" <- "), returned: s.nReturned, keysExamined: s.totalKeysExamined, docsExamined: s.totalDocsExamined }; };
@@ -365,82 +374,84 @@ How to read it: `COLLSCAN` = read every document (no index used). `IXSCAN` = use
 
 Do C1–C7 **in order**.
 
-**C1.** Find the Electronics products and look at the plan **before** any index exists.
+**C1.** Find the PENDING requests and look at the plan **before** any index exists.
 <details><summary>Answer</summary>
 
 ```js
-planOf(db.products.find({ category: "Electronics" }).explain("executionStats"))
+planOf(db.requests.find({ status: "PENDING" }).explain("executionStats"))
 ```
-**Result:** `{ plan: 'COLLSCAN', returned: 3, keysExamined: 0, docsExamined: 8 }`
-All 8 documents were read to return 3.
+**Result:** `{ plan: 'COLLSCAN', returned: 2, keysExamined: 0, docsExamined: 13 }`
+All 13 documents were read to return 2.
 </details>
 
-**C2.** Create an index on `category` and run the same query again.
+**C2.** Create an index on `status` and run the same query again.
 <details><summary>Answer</summary>
 
 ```js
-db.products.createIndex({ category: 1 })
-planOf(db.products.find({ category: "Electronics" }).explain("executionStats"))
+db.requests.createIndex({ status: 1 })
+planOf(db.requests.find({ status: "PENDING" }).explain("executionStats"))
 ```
-**Result:** `category_1` (the index name MongoDB chose), then `{ plan: 'FETCH <- IXSCAN(category_1)', returned: 3, keysExamined: 3, docsExamined: 3 }`
-Only the 3 matching documents were read.
+**Result:** `status_1` (the name MongoDB chose), then `{ plan: 'FETCH <- IXSCAN(status_1)', returned: 2, keysExamined: 2, docsExamined: 2 }`: only the 2 matching documents were read.
 </details>
 
-**C3.** Make sure no two products can have the same name. Prove it by inserting a second "Pen".
+**C3.** Make sure two users can never have the same email (rule BR-13). Prove it by inserting a second account for `asha@approvalflow.test`.
 <details><summary>Answer</summary>
 
 ```js
-db.products.createIndex({ name: 1 }, { unique: true })
-db.products.insertOne({ name: "Pen", category: "Stationery", price: 15 })
+db.users.createIndex({ email: 1 }, { unique: true })
+db.users.insertOne({ name: "Asha Again", email: "asha@approvalflow.test", role: "USER", active: true })
 ```
-**Result:** `name_1`, then `MongoServerError: E11000 duplicate key error ... index: name_1 dup key: { name: "Pen" }`. The database refuses it, whatever the application code does.
+**Result:** `email_1`, then `MongoServerError: E11000 duplicate key error ... index: email_1 dup key: { email: "asha@approvalflow.test" }`. The database refuses it, whatever the application code does.
 </details>
 
-**C4.** The shop's category page shows one category, most expensive first. Create the right compound index, and show that the plan has **no `SORT`** stage.
+**C4.** Ravi's work list shows his requests, newest first. Run the query, create the right compound index, and run it again. What disappears from the plan?
 <details><summary>Answer</summary>
 
 ```js
-planOf(db.products.find({ category: "Electronics" }).sort({ price: -1 }).explain("executionStats"))
-db.products.createIndex({ category: 1, price: -1 })
-planOf(db.products.find({ category: "Electronics" }).sort({ price: -1 }).explain("executionStats"))
+planOf(db.requests.find({ "assignedReviewer.userId": ObjectId("6744b0a1f1a2b3c4d5e6f002") }).sort({ createdAt: -1 }).explain("executionStats"))
+db.requests.createIndex({ "assignedReviewer.userId": 1, createdAt: -1 })
+planOf(db.requests.find({ "assignedReviewer.userId": ObjectId("6744b0a1f1a2b3c4d5e6f002") }).sort({ createdAt: -1 }).explain("executionStats"))
 ```
-**Result:** before: `{ plan: 'SORT <- FETCH <- IXSCAN(category_1)', ... }`: the index from C2 finds the rows, but they still have to be sorted in memory. After the compound index: `{ plan: 'FETCH <- IXSCAN(category_1_price_-1)', returned: 3, keysExamined: 3, docsExamined: 3 }`: no `SORT`.
-Equality field (`category`) first, then the sort field (`price`), in the same direction as the sort. The index is already in the right order, so no sorting is needed.
+**Result:** before: `{ plan: 'SORT <- COLLSCAN', returned: 5, keysExamined: 0, docsExamined: 13 }`. After: `{ plan: 'FETCH <- IXSCAN(assignedReviewer.userId_1_createdAt_-1)', returned: 5, keysExamined: 5, docsExamined: 5 }`.
+The **SORT** stage is gone: the index keeps each reviewer's requests already ordered by `createdAt` descending. Rule: equality field first (`assignedReviewer.userId`), then the sort field.
 </details>
 
-**C5.** List the indexes. Then drop `category_1`: does the Furniture query still use an index? Why?
+**C5.** List the indexes on `requests`. Does the compound index from C4 help a query on `assignedReviewer.userId` **alone**? And a query on `createdAt` alone? Then drop `status_1`.
 <details><summary>Answer</summary>
 
 ```js
-db.products.getIndexes().map(i => i.name)
-db.products.dropIndex("category_1")
-planOf(db.products.find({ category: "Furniture" }).explain("executionStats"))
+db.requests.getIndexes().map(i => i.name)
+planOf(db.requests.find({ "assignedReviewer.userId": ObjectId("6744b0a1f1a2b3c4d5e6f003") }).explain("executionStats"))
+planOf(db.requests.find({ createdAt: { $gte: ISODate("2026-11-01") } }).explain("executionStats"))
+db.requests.dropIndex("status_1")
 ```
-**Result:** `[ '_id_', 'category_1', 'name_1', 'category_1_price_-1' ]`, then `{ nIndexesWas: 4, ok: 1 }`, then `{ plan: 'FETCH <- IXSCAN(category_1_price_-1)', returned: 2, ... }`
-Yes: the **prefix rule**. An index on `{ category, price }` also serves queries on `category` alone (its first field). So `category_1` was not needed any more: every index slows down writes, so drop the ones you do not need.
+**Result:** `[ '_id_', 'status_1', 'assignedReviewer.userId_1_createdAt_-1' ]`; then for Meena's requests: `{ plan: 'FETCH <- IXSCAN(assignedReviewer.userId_1_createdAt_-1)', returned: 5, ... }` (yes, it helps); then for `createdAt` alone: `{ plan: 'COLLSCAN', returned: 9, docsExamined: 13 }` (no: `createdAt` is not the first field); then `{ nIndexesWas: 3, ok: 1 }`.
+The **prefix rule**: an index on `{ a, b }` serves queries on `a`, and on `a` + `b`, but not on `b` alone.
 </details>
 
-**C6.** Shopping carts should delete themselves 60 seconds after creation. Create the collection's TTL index and test it.
+**C6.** Logged-out tokens (`revoked_tokens`) must delete themselves when they expire. Create the TTL index, insert one token that expired a minute ago and one that expires in an hour, and check.
 <details><summary>Answer</summary>
 
 ```js
-db.carts.drop()
-db.carts.createIndex({ createdAt: 1 }, { expireAfterSeconds: 60 })
-db.carts.insertOne({ customer: "asha", items: [2, 4], createdAt: new Date() })
-db.carts.countDocuments()
+db.revoked_tokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+db.revoked_tokens.insertMany([
+  { jti: "old-token", userId: ObjectId("6744b0a1f1a2b3c4d5e6f004"), revokedAt: new Date(), expiresAt: new Date(Date.now() - 60 * 1000) },
+  { jti: "new-token", userId: ObjectId("6744b0a1f1a2b3c4d5e6f004"), revokedAt: new Date(), expiresAt: new Date(Date.now() + 3600 * 1000) }
+])
+db.revoked_tokens.find({}, { _id: 0, jti: 1 })
 ```
-**Result:** `createdAt_1`, the insert, then `1`. Wait about 2 minutes (the database checks once a minute) and run `db.carts.countDocuments()` again: `0`.
+**Result:** `expiresAt_1`, the insert, then both tokens. Wait about a minute (the database checks once a minute) and run the last line again: only `new-token` is left. `expireAfterSeconds: 0` means "delete at the time stored in `expiresAt`".
 </details>
 
-**C7.** A search box: find products whose name contains the word "desk" or "book", ignoring case.
+**C7.** A search box for requests: create a text index on `title` and `description`, and search for "cloud".
 <details><summary>Answer</summary>
 
 ```js
-db.products.createIndex({ name: "text" })
-db.products.find({ $text: { $search: "desk book" } }, { _id: 0, name: 1 })
+db.requests.createIndex({ title: "text", description: "text" })
+db.requests.find({ $text: { $search: "cloud" } }, { _id: 0, requestNo: 1, title: 1 })
 ```
-**Result:** Desk Chair only.
-A text index matches **whole words** (any case): "desk" finds "Desk Chair", "book" finds nothing for "Notebook" or "Bookshelf". For "contains these letters", use `$regex` (see docs/00, 4.9), which cannot use an index well.
+**Result:** `title_text_description_text`, then 000008 "Vendor payment for cloud credits", 000010 "Training budget for cloud certification".
+A text index matches **whole words**, ignoring case and simple plurals ("credits" also finds "credit"). For "contains these letters" use `$regex`, which cannot use an index well.
 </details>
 
 ---
@@ -452,85 +463,92 @@ A text index matches **whole words** (any case): "desk" finds "Desk Chair", "boo
 ```text
 const session = db.getMongo().startSession()
 session.withTransaction(() => {
-  const coll = session.getDatabase("mongo_basics").coll    // use the SESSION's collections inside
+  const coll = session.getDatabase("approval_workflow").coll    // use the SESSION's collections inside
   ... writes ...
-  if (problem) throw new Error("WHY")                       // throwing undoes every write in the block
+  if (problem) throw new Error("WHY")                            // throwing undoes every write in the block
 })
 session.endSession()
 ```
 
 A transaction needs a **replica set** (MongoDB Atlas always has one). Check with `rs.status().ok`: it must print `1`. If you get an error, see [docs/04](../docs/04-transactions-optional.md) to start a one-node replica set.
 
-Run the setup first. Then paste this function once. It places an order: it lowers the stock **and** inserts the order, both or neither.
+Reset first. Then paste this function once. A reviewer approves a request, and the audit log must record it: **both writes or neither**.
 
 ```js
-function placeOrder(orderId, productId, customer, qty) {
+function approveRequest(requestNo, reviewerId, reviewerName) {
   const session = db.getMongo().startSession();
   try {
     session.withTransaction(() => {
-      const products = session.getDatabase("mongo_basics").products;
-      const orders = session.getDatabase("mongo_basics").orders;
+      const requests = session.getDatabase("approval_workflow").requests;
+      const audit = session.getDatabase("approval_workflow").audit_logs;
 
-      // write 1: insert the order
-      orders.insertOne({ _id: orderId, productId, customer, qty, status: "PLACED", orderedAt: new Date() });
+      // write 1: the audit entry
+      audit.insertOne({ action: "REQUEST_APPROVED", actor: { userId: reviewerId, role: "REVIEWER" },
+                        entityType: "REQUEST", entityId: requestNo, details: { by: reviewerName }, at: new Date() });
 
-      // write 2: take the stock, only if there is enough (a guarded update)
-      const r = products.updateOne({ _id: productId, stock: { $gte: qty } }, { $inc: { stock: -qty } });
-      if (r.modifiedCount === 0) throw new Error("NOT_ENOUGH_STOCK");
+      // write 2: the guarded status change (only PENDING, only the assigned reviewer)
+      const r = requests.updateOne(
+        { requestNo, status: "PENDING", "assignedReviewer.userId": reviewerId },
+        { $set: { status: "APPROVED", decision: { outcome: "APPROVED", by: { userId: reviewerId, name: reviewerName, role: "REVIEWER" }, at: new Date() } },
+          $push: { history: { action: "APPROVED", fromStatus: "PENDING", toStatus: "APPROVED",
+                              performedBy: { userId: reviewerId, name: reviewerName, role: "REVIEWER" }, at: new Date() } },
+          $inc: { version: 1 } });
+      if (r.modifiedCount === 0) throw new Error("NOT_ALLOWED");
     });
-    return "ORDER PLACED";
+    return "APPROVED " + requestNo;
   } catch (e) {
-    return "ORDER REJECTED: " + e.message;
+    return "REFUSED: " + e.message;
   } finally {
     session.endSession();
   }
 }
 ```
 
-**D1.** meena orders 2 Headphones (product 7). Place the order and check both collections.
+**D1.** Ravi approves REQ-2026-000003 (assigned to him). Check the request and count the `REQUEST_APPROVED` audit entries.
 <details><summary>Answer</summary>
 
 ```js
-placeOrder(110, 7, "meena", 2)
-db.products.findOne({ _id: 7 }, { _id: 0, name: 1, stock: 1 })
-db.orders.findOne({ _id: 110 }, { _id: 0, customer: 1, qty: 1, status: 1 })
+db.audit_logs.countDocuments({ action: "REQUEST_APPROVED" })
+approveRequest("REQ-2026-000003", ObjectId("6744b0a1f1a2b3c4d5e6f002"), "Ravi Kumar")
+db.requests.findOne({ requestNo: "REQ-2026-000003" }, { _id: 0, status: 1, "decision.by.name": 1 })
+db.audit_logs.countDocuments({ action: "REQUEST_APPROVED" })
 ```
-**Result:** `ORDER PLACED`, then `{ name: 'Headphones', stock: 33 }` (35 − 2), then `{ customer: 'meena', qty: 2, status: 'PLACED' }`.
+**Result:** `4`, `APPROVED REQ-2026-000003`, `{ status: 'APPROVED', decision: { by: { name: 'Ravi Kumar' } } }`, `5`: the request and the audit log changed together.
 </details>
 
-**D2.** ravi orders 100 Headphones. There are not enough. What happens to the order that `placeOrder` inserted **before** it checked the stock?
+**D2.** Ravi now tries to approve REQ-2026-000009, which is assigned to **Meena**. The audit entry is written **before** the check fails. Is it still there afterwards?
 <details><summary>Answer</summary>
 
 ```js
-placeOrder(111, 7, "ravi", 100)
-db.orders.findOne({ _id: 111 })
-db.products.findOne({ _id: 7 }, { _id: 0, stock: 1 })
+approveRequest("REQ-2026-000009", ObjectId("6744b0a1f1a2b3c4d5e6f002"), "Ravi Kumar")
+db.requests.findOne({ requestNo: "REQ-2026-000009" }, { _id: 0, status: 1 })
+db.audit_logs.countDocuments({ action: "REQUEST_APPROVED", entityId: "REQ-2026-000009" })
 ```
-**Result:** `ORDER REJECTED: NOT_ENOUGH_STOCK`, then `null` (order 111 does not exist), then `{ stock: 33 }` (unchanged).
-The order **was** inserted (write 1), but the `throw` after write 2 rolled the whole transaction back, so it is gone. Without a transaction, order 111 would stay in the database with no stock behind it.
+**Result:** `REFUSED: NOT_ALLOWED`, `{ status: 'PENDING' }`, and `0`: no audit entry for 000009.
+The `throw` rolled back the whole transaction, including the audit entry from write 1. Without a transaction the audit log would claim an approval that never happened.
 </details>
 
-**D3.** Undo by hand: start a transaction, mark order 101 as `RETURNED` and add 2 Mice back to stock, look at the data **inside** and **outside** the transaction, then abort. Is anything changed?
+**D3.** Start a transaction **by hand**: close Karthik's APPROVED request 000006 and lower his `activeRequestCount` by 1. Read the status **inside** and **outside** the transaction, then **abort**. Did anything change?
 <details><summary>Answer</summary>
 
 ```js
 const s = db.getMongo().startSession()
 s.startTransaction()
-s.getDatabase("mongo_basics").orders.updateOne({ _id: 101 }, { $set: { status: "RETURNED" } })
-s.getDatabase("mongo_basics").products.updateOne({ _id: 2 }, { $inc: { stock: 2 } })
-s.getDatabase("mongo_basics").orders.findOne({ _id: 101 }).status
-db.orders.findOne({ _id: 101 }).status
+s.getDatabase("approval_workflow").requests.updateOne({ requestNo: "REQ-2026-000006" }, { $set: { status: "CLOSED" } })
+s.getDatabase("approval_workflow").users.updateOne({ email: "karthik@approvalflow.test" }, { $inc: { activeRequestCount: -1 } })
+s.getDatabase("approval_workflow").requests.findOne({ requestNo: "REQ-2026-000006" }).status
+db.requests.findOne({ requestNo: "REQ-2026-000006" }).status
 s.abortTransaction()
 s.endSession()
-db.orders.findOne({ _id: 101 }).status
-db.products.findOne({ _id: 2 }).stock
+db.requests.findOne({ requestNo: "REQ-2026-000006" }).status
+db.users.findOne({ email: "karthik@approvalflow.test" }).activeRequestCount
 ```
-**Result:** inside: `RETURNED`; outside, before the abort: `DELIVERED`; after the abort: `DELIVERED` and Mouse stock `150`. Nothing changed.
-Inside the transaction you see your own changes; outside, nobody sees them until a commit. `abortTransaction()` throws them away. (`commitTransaction()` would have made both changes visible together.)
+**Result:** inside: `CLOSED`; outside, before the abort: `APPROVED`; after the abort: `APPROVED` and Karthik's `activeRequestCount` is still `1`. Nothing changed.
+Inside the transaction you see your own changes; outside, nobody sees them until a commit. `abortTransaction()` throws them away; `commitTransaction()` would have made both visible at once.
 </details>
 
-**D4.** (Discussion) Could `placeOrder` work **without** a transaction? Change the order of the two writes and say what you would do if the second write failed.
+**D4.** (Discussion) Could `approveRequest` work **without** a transaction? In which order would you do the two writes, and what would you do if the second one failed?
 <details><summary>Answer</summary>
 
-Yes, with care: **take the stock first** with the guarded `updateOne` (if it matches nothing, stop: nothing was written), **then** insert the order. If the insert fails, give the stock back with `$inc: { stock: +qty }`: a *compensating* update. That is exactly how the approval workflow's SUBMIT works without a transaction (docs/04 and script 05). A transaction is simpler to reason about, but needs a replica set.
+Yes, with care: do the **guarded update first**. If it matches nothing, stop: nothing was written. If it succeeds, insert the audit entry. If that insert fails, either retry it or undo the status change with a second update (a *compensating* update). This is how the project's SUBMIT works without a transaction (docs/04 and script 05). A transaction is simpler to reason about, but needs a replica set.
 </details>

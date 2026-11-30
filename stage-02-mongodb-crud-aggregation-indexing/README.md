@@ -36,13 +36,13 @@ stage-02-mongodb-crud-aggregation-indexing/
 │   ├── 08-explain-performance.js 50,000 documents: COLLSCAN vs IXSCAN, ESR, covered queries
 │   └── 09-schema-validation.js   $jsonSchema validators
 ├── docs/
-│   ├── 00-crud-basics.md         START HERE: CRUD syntax and every operator on a tiny products collection
+│   ├── 00-crud-basics.md         START HERE: CRUD syntax and every operator, one at a time, on the sample data
 │   ├── 01-crud-cheatsheet.md     syntax + 35 live CRUD queries (purpose, Compass filter, expected result)
 │   ├── 02-aggregation-guide.md   syntax + 14 live pipelines
 │   ├── 03-indexing-and-explain.md ESR, explain() + 12 live index demos (13 docs and 50,000 docs)
 │   └── 04-transactions-optional.md when you need them + a live 4-step transaction demo
 ├── exercise/
-│   ├── basic-practice.md         32 short exercises with answers: CRUD, aggregation, indexes, transactions (products + orders)
+│   ├── basic-practice.md         32 short exercises with answers: CRUD, aggregation, indexes, transactions
 │   └── practice.md               15 exercises on the approval data + "apply to your FSD-xx"
 ├── TRAINER-NOTES.md              timing, prompts, common mistakes (remove before sharing)
 ├── TRAINER-ANSWERS.md            exercise answers as paste-one-at-a-time queries for a live demo (remove before sharing)
@@ -103,7 +103,7 @@ Script 08 uses its own `requests_perf` collection and needs no reset.
 
 | Step | Do this | Script / doc |
 |---|---|---|
-| 9b | Basic practice Parts B–D (aggregation, indexes, transactions) on the small shop data, as a warm-up. | [basic-practice](exercise/basic-practice.md) |
+| 9b | Basic practice Parts B–D (aggregation, indexes, transactions), as a warm-up. | [basic-practice](exercise/basic-practice.md) |
 | 10 | Run `06`. For 6.1–6.3, write the SQL first, then compare. | `06`, [aggregation guide](docs/02-aggregation-guide.md) |
 | 11 | Study 6.4: one pipeline, three roles. Only the first `$match` changes. This becomes `GET /api/dashboard/stats`. | `06` |
 | 12 | Study 6.7: why does it start from `users` and not from `requests`? | `06` |

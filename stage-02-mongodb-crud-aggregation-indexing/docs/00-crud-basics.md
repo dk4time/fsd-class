@@ -1,6 +1,6 @@
 # 00 · MongoDB CRUD Basics: Syntax and Operators
 
-Start here, before the other docs. This page teaches the **syntax** of create, read, update and delete, one operator at a time, on a tiny `products` collection (8 items in a shop) that you can read at a glance. Once the syntax is clear, [01-crud-cheatsheet.md](01-crud-cheatsheet.md) applies the same operators to the real approval-workflow data.
+Start here, before the other docs. This page teaches the **syntax** of create, read, update and delete, **one operator at a time**, on the approval-workflow sample data you use for the whole of Stage 2. Once the syntax is clear, [01-crud-cheatsheet.md](01-crud-cheatsheet.md) combines the same operators into the patterns the project needs (guarded updates, counters, soft delete).
 
 Every query below is complete: paste it, run it, and compare with the **Result** shown.
 
@@ -8,71 +8,101 @@ Every query below is complete: paste it, run it, and compare with the **Result**
 
 ## 1. How MongoDB stores data
 
-| MongoDB | SQL | Example here |
+| MongoDB | SQL | In this project |
 |---|---|---|
-| database | database | `mongo_basics` |
-| collection | table | `products` |
-| document | row | `{ _id: 1, name: "Laptop", price: 55000, ... }` |
-| field | column | `price` |
-| `_id` | primary key | `1`; MongoDB makes an `ObjectId` if you leave it out |
+| database | database | `approval_workflow` |
+| collection | table | `users`, `requests`, `audit_logs`, `counters`, `workflow_config` |
+| document | row | one user, one request |
+| field | column | `status`, `priority` |
+| `_id` | primary key | `ObjectId("6744b0a1f1a2b3c4d5e6f004")`; MongoDB makes one if you leave it out |
+
+A request, shortened (see the full one in Compass):
+
+```js
+{
+  _id: ObjectId("6744c0a1f1a2b3c4d5e6f703"),
+  requestNo: "REQ-2026-000003",
+  title: "New laptop for data team",
+  category: "IT", priority: "MEDIUM", status: "PENDING",
+  createdBy: { userId: ObjectId("6744b0a1f1a2b3c4d5e6f004"), name: "Asha Nair" },        // an embedded object
+  assignedReviewer: { userId: ObjectId("6744b0a1f1a2b3c4d5e6f002"), name: "Ravi Kumar" },
+  sla: { dueAt: ISODate("2026-11-30T10:00:00Z"), breached: false, breachedAt: null },
+  decision: null,
+  history: [ { action: "CREATED", ... }, { action: "SUBMITTED", ... } ],                    // an array of objects
+  deleted: false, archived: false,
+  createdAt: ISODate("2026-11-27T09:30:00Z"), version: 1
+}
+```
 
 Three differences from SQL that matter from the first query:
 
-1. **A document is JSON-like** and can hold **objects** (`rating: { avg: 4.5, count: 120 }`) and **arrays** (`tags: ["computer", "office"]`) inside it.
-2. **Documents in one collection do not need the same fields.** Below, the Bookshelf has no `rating` and only the Headphones have a `discount`.
-3. **A query is itself a document:** `{ price: 700 }` means "where price = 700".
+1. **A document can hold objects and arrays** (`createdBy`, `sla`, `history`). SQL would need extra tables and joins.
+2. **A query is itself a document:** `{ status: "PENDING" }` means "where status = 'PENDING'".
+3. **The shape is flexible:** a field can be added to one document without changing the others (we do that in section 5).
 
-## 2. Set up the practice data
+## 2. Load the sample data
 
-Open **mongosh** (terminal) or the **`>_ MONGOSH`** panel at the bottom of **Compass**, then paste this whole block. Paste it again any time to start fresh.
+From the `stage-02-mongodb-crud-aggregation-indexing` folder, in a terminal:
 
-```js
-use mongo_basics
-db.products.drop()
-db.products.insertMany([
-  { _id: 1, name: "Laptop",     category: "Electronics", price: 55000, stock: 10,   tags: ["computer", "office"],   rating: { avg: 4.5, count: 120 }, reviews: [{ user: "asha", stars: 5 }, { user: "ravi", stars: 4 }] },
-  { _id: 2, name: "Mouse",      category: "Electronics", price: 700,   stock: 150,  tags: ["computer", "accessory"], rating: { avg: 4.2, count: 340 }, reviews: [{ user: "meena", stars: 2 }, { user: "asha", stars: 4 }] },
-  { _id: 3, name: "Notebook",   category: "Stationery",  price: 60,    stock: 500,  tags: ["paper", "school"],       rating: { avg: 4.0, count: 80 } },
-  { _id: 4, name: "Pen",        category: "Stationery",  price: 20,    stock: 1000, tags: ["school"],                rating: { avg: 3.8, count: 200 } },
-  { _id: 5, name: "Desk Chair", category: "Furniture",   price: 8500,  stock: 0,    tags: ["office"],                rating: { avg: 4.6, count: 45 } },
-  { _id: 6, name: "Bookshelf",  category: "Furniture",   price: 6200,  stock: 7,    tags: ["home"] },
-  { _id: 7, name: "Headphones", category: "Electronics", price: 2500,  stock: 35,   tags: ["audio", "accessory"],    rating: { avg: 4.4, count: 210 }, discount: 10 },
-  { _id: 8, name: "Stapler",    category: "Stationery",  price: 250,   stock: 0,    tags: ["office", "school"],      rating: { avg: 3.5, count: 15 } }
-])
+```bash
+mongosh scripts/00-reset-data.js
 ```
 
-**Result:** `{ acknowledged: true, insertedIds: { '0': 1, '1': 2, ... '7': 8 } }`
+**Result:** 7 users, 13 requests, 61 audit_logs, 1 workflow_config, 1 counters. Run it again **any time** you want the original data back; each section below says when.
 
-**In Compass:** click the refresh icon next to the database list, open `mongo_basics` → `products`, and you see the 8 documents. The **Filter** box at the top of the Documents tab takes the same `{ ... }` filters used below.
+**No terminal? Use Compass with the same files.** Create the database `approval_workflow`, then for each file in this stage's **`data/`** folder (`users.json`, `requests.json`, `audit_logs.json`, `workflow_config.json`, `counters.json`): create a collection with the same name, then **Add Data → Import JSON or CSV file** and pick the file. Compass understands the `{"$oid": ...}` and `{"$date": ...}` values in them. To reset later, drop the collections and import again (or run the script).
 
-> **Pasting tip.** In the shell, keep a chain like `.sort(...).limit(...)` on the **same line** as `find(...)`. A line that *starts* with `.` is run as a new command and fails.
+Then open a shell on the database: `mongosh`, then `use approval_workflow`. In **Compass**, open the **`>_ MONGOSH`** panel at the bottom and type `use approval_workflow`. The **Filter** box at the top of a collection's Documents tab takes the same `{ ... }` filters used below.
+
+The people in the data:
+
+| Name | Role | `_id` | Email |
+|---|---|---|---|
+| Priya Sharma | ADMIN | `ObjectId("6744b0a1f1a2b3c4d5e6f001")` | admin@approvalflow.test |
+| Ravi Kumar | REVIEWER | `ObjectId("6744b0a1f1a2b3c4d5e6f002")` | ravi.reviewer@approvalflow.test |
+| Meena Iyer | REVIEWER | `ObjectId("6744b0a1f1a2b3c4d5e6f003")` | meena.reviewer@approvalflow.test |
+| Asha Nair | USER | `ObjectId("6744b0a1f1a2b3c4d5e6f004")` | asha@approvalflow.test |
+| Karthik Raj | USER | `ObjectId("6744b0a1f1a2b3c4d5e6f005")` | karthik@approvalflow.test |
+| Divya Menon | USER | `ObjectId("6744b0a1f1a2b3c4d5e6f006")` | divya@approvalflow.test |
+| Suresh Babu | USER (inactive) | `ObjectId("6744b0a1f1a2b3c4d5e6f007")` | suresh@approvalflow.test |
+
+> **Pasting tip.** Keep a chain like `.sort(...).limit(...)` on the **same line** as `find(...)`. A line that *starts* with `.` is run as a new command and fails.
 
 ---
 
 ## 3. Create
 
 ### `insertOne`: add one document
+Asha saves a new DRAFT request (only the main fields, to keep it short):
 ```js
-db.products.insertOne({ name: "Water Bottle", category: "Home", price: 350, stock: 60, tags: ["home", "kitchen"] })
+db.requests.insertOne({
+  requestNo: "REQ-2026-000014",
+  title: "Whiteboard for meeting room",
+  category: "GENERAL", priority: "LOW", status: "DRAFT",
+  createdBy: { userId: ObjectId("6744b0a1f1a2b3c4d5e6f004"), name: "Asha Nair" },
+  deleted: false, archived: false,
+  createdAt: new Date(), updatedAt: new Date(), version: 0
+})
 ```
-**Result:** `{ acknowledged: true, insertedId: ObjectId('...') }`. We gave no `_id`, so MongoDB created an `ObjectId`. It also contains the creation time: `ObjectId('...').getTimestamp()`.
+**Result:** `{ acknowledged: true, insertedId: ObjectId('...') }`. We gave no `_id`, so MongoDB created an `ObjectId`.
 
 ### `insertMany`: add several documents
+An admin adds two users at once:
 ```js
-db.products.insertMany([
-  { _id: 10, name: "Eraser", category: "Stationery", price: 10, stock: 300, tags: ["school"] },
-  { _id: 11, name: "Ruler",  category: "Stationery", price: 30, stock: 120, tags: ["school"] }
+db.users.insertMany([
+  { name: "Lakshmi Rao", email: "lakshmi@approvalflow.test", role: "USER", active: true, activeRequestCount: 0, createdAt: new Date() },
+  { name: "Arjun Das", email: "arjun.reviewer@approvalflow.test", role: "REVIEWER", active: true, activeRequestCount: 0, createdAt: new Date() }
 ])
 ```
-**Result:** `{ acknowledged: true, insertedIds: { '0': 10, '1': 11 } }`
+**Result:** `{ acknowledged: true, insertedIds: { '0': ObjectId('...'), '1': ObjectId('...') } }`. `db.users.countDocuments()` is now `9`.
 
 ### The `_id` must be unique
 ```js
-db.products.insertOne({ _id: 1, name: "Another Laptop" })
+db.users.insertOne({ _id: ObjectId("6744b0a1f1a2b3c4d5e6f001"), name: "Fake Admin", role: "ADMIN" })
 ```
-**Result:** `MongoServerError: E11000 duplicate key error ... dup key: { _id: 1 }`. Nothing was inserted.
+**Result:** `MongoServerError: E11000 duplicate key error ... dup key: { _id: ObjectId('6744b0a1f1a2b3c4d5e6f001') }`. Priya already has that `_id`; nothing was inserted.
 
-**Reset the data now** (paste the block from section 2 again) so the results below match.
+**Reset the data now** (`mongosh scripts/00-reset-data.js`) so the results below match.
 
 ---
 
@@ -90,24 +120,26 @@ db.<collection>.find( <filter>, <projection> ).sort( ... ).skip( ... ).limit( ..
 | projection | which fields | `SELECT col1, col2` |
 | `sort` / `skip` / `limit` | order and paging | `ORDER BY` / `OFFSET` / `LIMIT` |
 
+Most examples show only `requestNo` (projection `{ _id: 0, requestNo: 1 }`) so the results stay short. Section 4.10 explains projections.
+
 ### 4.1 All documents, one document
 ```js
-db.products.find()
-db.products.findOne({ _id: 3 })
+db.users.find()
+db.users.findOne({ email: "asha@approvalflow.test" })
 ```
-**Result:** `find()` returns all 8 documents. `findOne` returns one document (not a list): the Notebook. If nothing matches, `findOne` returns `null`.
+**Result:** `find()` returns all 7 users. `findOne` returns one document (not a list): Asha. If nothing matches, `findOne` returns `null`.
 
 ### 4.2 Equality
 ```js
-db.products.find({ category: "Furniture" }, { name: 1 })
+db.requests.find({ status: "PENDING" }, { _id: 0, requestNo: 1 })
 ```
-**Result:** `{ _id: 5, name: 'Desk Chair' }`, `{ _id: 6, name: 'Bookshelf' }`. (The `{ name: 1 }` is a projection, explained in 4.10. It keeps the results short.)
+**Result:** REQ-2026-000003, REQ-2026-000009. SQL: `WHERE status = 'PENDING'`.
 
 Several fields in one filter means **AND**:
 ```js
-db.products.find({ category: "Stationery", stock: 0 }, { name: 1 })
+db.requests.find({ category: "IT", status: "PENDING" }, { _id: 0, requestNo: 1 })
 ```
-**Result:** `{ _id: 8, name: 'Stapler' }`
+**Result:** REQ-2026-000003.
 
 ### 4.3 Comparison operators
 
@@ -122,36 +154,37 @@ An operator goes **inside** the field's value: `{ field: { $operator: value } }`
 | `$in` | equal to any value in the list | `IN (...)` |
 | `$nin` | not equal to any value in the list | `NOT IN (...)` |
 
+`version` counts how many times a request was saved:
 ```js
-db.products.find({ price: { $gt: 5000 } }, { name: 1, price: 1 })
+db.requests.find({ version: { $gt: 2 } }, { _id: 0, requestNo: 1, version: 1 })
 ```
-**Result:** Laptop (55000), Desk Chair (8500), Bookshelf (6200).
+**Result:** 000001 (4), 000008 (4), 000011 (3), 000012 (3).
 
 ```js
-db.products.find({ price: { $lte: 60 } }, { name: 1, price: 1 })
+db.requests.find({ version: { $lte: 1 } }, { _id: 0, requestNo: 1 })
 ```
-**Result:** Notebook (60), Pen (20).
+**Result:** 000003, 000007, 000009, 000010.
 
-**A range** is two operators on the same field:
+**A range** is two operators on the same field. Requests created in November 2026:
 ```js
-db.products.find({ price: { $gte: 500, $lt: 3000 } }, { name: 1, price: 1 })
+db.requests.countDocuments({ createdAt: { $gte: ISODate("2026-11-01"), $lt: ISODate("2026-12-01") } })
 ```
-**Result:** Mouse (700), Headphones (2500). SQL: `WHERE price >= 500 AND price < 3000`.
-
-```js
-db.products.find({ category: { $ne: "Electronics" } }, { name: 1 })
-```
-**Result:** Notebook, Pen, Desk Chair, Bookshelf, Stapler (5 documents).
+**Result:** `9`. SQL: `WHERE createdAt >= '2026-11-01' AND createdAt < '2026-12-01'`.
 
 ```js
-db.products.find({ category: { $in: ["Furniture", "Stationery"] } }, { name: 1 })
+db.requests.countDocuments({ status: { $ne: "CLOSED" } })
 ```
-**Result:** Notebook, Pen, Desk Chair, Bookshelf, Stapler.
+**Result:** `9` (13 requests, 4 of them CLOSED).
 
 ```js
-db.products.find({ _id: { $nin: [1, 2, 3, 4, 5] } }, { name: 1 })
+db.requests.find({ priority: { $in: ["HIGH", "CRITICAL"] } }, { _id: 0, requestNo: 1, priority: 1 })
 ```
-**Result:** Bookshelf, Headphones, Stapler.
+**Result:** 000005 CRITICAL, 000008 HIGH, 000009 HIGH, 000012 HIGH.
+
+```js
+db.requests.find({ status: { $nin: ["CLOSED", "REJECTED", "DRAFT"] } }, { _id: 0, requestNo: 1, status: 1 })
+```
+**Result:** 000003 PENDING, 000005 ESCALATED, 000006 APPROVED, 000009 PENDING.
 
 ### 4.4 Logical operators
 
@@ -163,167 +196,150 @@ db.products.find({ _id: { $nin: [1, 2, 3, 4, 5] } }, { name: 1 })
 | `$not` | negates **one operator** on a field | `NOT` |
 
 ```js
-db.products.find({ $or: [{ stock: 0 }, { price: { $gt: 10000 } }] }, { name: 1, price: 1, stock: 1 })
+db.requests.find({ $or: [{ priority: "CRITICAL" }, { "sla.breached": true }] }, { _id: 0, requestNo: 1 })
 ```
-**Result:** Laptop (expensive), Desk Chair and Stapler (out of stock). Meaning: "out of stock **or** more than 10,000".
+**Result:** 000005, 000008. "CRITICAL **or** already late."
 
 ```js
-db.products.find({ $and: [{ category: "Electronics" }, { price: { $lt: 1000 } }] }, { name: 1 })
-db.products.find({ category: "Electronics", price: { $lt: 1000 } }, { name: 1 })
+db.requests.find({ $and: [{ category: "IT" }, { priority: "LOW" }] }, { _id: 0, requestNo: 1 })
+db.requests.find({ category: "IT", priority: "LOW" }, { _id: 0, requestNo: 1 })
 ```
-**Result:** both return the Mouse. They mean the same thing; the second form is shorter. You **need** `$and` only when you repeat the same operator, e.g. two `$or` lists in one filter.
+**Result:** both return 000013. They mean the same; the second form is shorter. You **need** `$and` only when the same operator appears twice, e.g. two `$or` lists in one filter.
 
 ```js
-db.products.find({ $nor: [{ category: "Electronics" }, { stock: 0 }] }, { name: 1 })
+db.requests.find({ $nor: [{ status: "CLOSED" }, { status: "DRAFT" }, { status: "REJECTED" }] }, { _id: 0, requestNo: 1 })
 ```
-**Result:** Notebook, Pen, Bookshelf. Neither Electronics nor out of stock.
+**Result:** 000003, 000005, 000006, 000009. Neither CLOSED, DRAFT nor REJECTED.
 
 ```js
-db.products.find({ price: { $not: { $gt: 1000 } } }, { name: 1, price: 1 })
+db.requests.find({ version: { $not: { $gt: 2 } } }, { _id: 0, requestNo: 1 })
 ```
-**Result:** Mouse, Notebook, Pen, Stapler. "Price is **not** greater than 1000." `$not` wraps another operator; `{ $not: 1000 }` alone is an error.
+**Result:** 9 requests (all except 000001, 000008, 000011, 000012). "Version is **not** greater than 2." `$not` wraps another operator; `{ version: { $not: 2 } }` alone is an error.
 
 ### 4.5 Nested fields (dot notation)
 To reach inside an embedded object, join the names with a dot and **put the path in quotes**:
 ```js
-db.products.find({ "rating.avg": { $gte: 4.5 } }, { name: 1, "rating.avg": 1 })
+db.requests.find({ "createdBy.name": "Divya Menon" }, { _id: 0, requestNo: 1, status: 1 })
 ```
-**Result:** Laptop (4.5), Desk Chair (4.6).
-
-### 4.6 Missing fields: `$exists` and `null`
-```js
-db.products.find({ rating: { $exists: false } }, { name: 1 })
-```
-**Result:** Bookshelf, the only product without a `rating` field.
+**Result:** 000008 CLOSED, 000009 PENDING, 000010 DRAFT.
 
 ```js
-db.products.find({ discount: { $exists: true } }, { name: 1, discount: 1 })
+db.requests.find({ "decision.by.role": "ADMIN" }, { _id: 0, requestNo: 1, "decision.by.name": 1 })
 ```
-**Result:** Headphones (discount 10).
+**Result:** 000008, decided by Priya Sharma. Two levels deep: `decision` → `by` → `role`.
 
+The real project filters by **id**, not by name (names can change):
 ```js
-db.products.countDocuments({ discount: null })
+db.requests.find({ "createdBy.userId": ObjectId("6744b0a1f1a2b3c4d5e6f006") }, { _id: 0, requestNo: 1 })
 ```
-**Result:** `7`. `{ field: null }` matches documents where the field is **null or missing**. Here it is missing in 7 of the 8.
+**Result:** the same three requests.
+
+### 4.6 Missing or empty: `null` and `$exists`
+```js
+db.requests.countDocuments({ decision: null })                 // null OR missing
+db.requests.countDocuments({ decision: { $exists: false } })   // missing only
+db.requests.countDocuments({ "decision.outcome": { $exists: true } })
+```
+**Result:** `6`, `0`, `7`. Every request has a `decision` field, but in 6 of them it is `null` (no decision yet). `decision.outcome` exists only in the 7 decided ones. `{ field: null }` matches **both** null and missing, which is why `$exists` is needed to tell them apart.
 
 ### 4.7 Checking the type: `$type`
 ```js
-db.products.find({ price: { $type: "number" } }).count()
-db.products.find({ tags: { $type: "array" } }).count()
+db.requests.countDocuments({ createdAt: { $type: "date" } })
+db.requests.countDocuments({ history: { $type: "array" } })
 ```
-**Result:** `8` and `8`. Useful for finding bad data, such as a price stored as the text `"700"`.
+**Result:** `13` and `13`. Useful to find bad data, such as a date saved as the text `"2026-11-01"`, which would break every date range query.
 
 ### 4.8 Arrays
 
-When a field is an array, a plain equality means **"the array contains this value"**:
+`history` is an array of objects. A dotted path into an array means **"some element has this value"**:
 ```js
-db.products.find({ tags: "office" }, { name: 1, tags: 1 })
+db.requests.find({ "history.action": "ESCALATED" }, { _id: 0, requestNo: 1, status: 1 })
 ```
-**Result:** Laptop, Desk Chair, Stapler.
+**Result:** 000005 (still ESCALATED), 000008 (now CLOSED). "Was **ever** escalated."
 
 | Operator | Meaning |
 |---|---|
 | `$all` | contains **all** of these values (any order) |
 | `$size` | has exactly this many elements |
 | `$elemMatch` | **one** element meets **all** these conditions |
-| `"array.field"` | some element has this field value |
 
 ```js
-db.products.find({ tags: { $all: ["office", "school"] } }, { name: 1 })
+db.requests.find({ "history.action": { $all: ["ESCALATED", "APPROVED"] } }, { _id: 0, requestNo: 1 })
 ```
-**Result:** Stapler, the only one tagged with both.
+**Result:** 000008, the only request that was escalated **and** approved.
 
 ```js
-db.products.find({ tags: { $in: ["audio", "home"] } }, { name: 1 })
+db.requests.find({ history: { $size: 1 } }, { _id: 0, requestNo: 1, status: 1 })
 ```
-**Result:** Bookshelf, Headphones. (`$in` on an array: contains **any** of these.)
+**Result:** 000004, 000007, 000010: drafts that were only created (one history entry).
 
+Now the important difference. "Requests that an **ADMIN approved**". Two ways to write it, and they do **not** mean the same:
 ```js
-db.products.find({ tags: { $size: 1 } }, { name: 1, tags: 1 })
+db.requests.find({ "history.action": "APPROVED", "history.performedBy.role": "ADMIN" }, { _id: 0, requestNo: 1 })
+db.requests.find({ history: { $elemMatch: { action: "APPROVED", "performedBy.role": "ADMIN" } } }, { _id: 0, requestNo: 1 })
 ```
-**Result:** Pen, Desk Chair, Bookshelf (one tag each).
-
-**Arrays of objects.** `reviews` is a list of `{ user, stars }`:
-```js
-db.products.find({ "reviews.user": "meena" }, { name: 1 })
-```
-**Result:** Mouse. Some review was written by meena.
-
-Now the important difference. "A review by **asha** with **5 stars**". There are two ways to write it, and they do **not** mean the same thing:
-
-```js
-db.products.find({ "reviews.user": "asha", "reviews.stars": 5 }, { name: 1 })
-db.products.find({ reviews: { $elemMatch: { user: "asha", stars: 5 } } }, { name: 1 })
-```
-**Result:** both return only the Laptop, because no other product has a 5-star review yet. Give the Mouse a 5-star review by **ravi** and run both again:
-
-```js
-db.products.updateOne({ _id: 2 }, { $push: { reviews: { user: "ravi", stars: 5 } } })
-db.products.find({ "reviews.user": "asha", "reviews.stars": 5 }, { name: 1 })
-db.products.find({ reviews: { $elemMatch: { user: "asha", stars: 5 } } }, { name: 1 })
-```
-**Result:** the first query now returns Laptop **and Mouse**. The Mouse has *a* review by asha (4 stars) and *a* 5-star review (by ravi): the two conditions are met by **different** elements. `$elemMatch` still returns only the Laptop, where **one** review is both by asha **and** 5 stars.
+**Result:** the first returns 000008 **and 000012**; the second returns **only 000008**.
+Why? In 000012, Meena (a REVIEWER) did the APPROVED step and Priya (an ADMIN) later did the CLOSED step. The plain dotted filter is happy with *some* entry being APPROVED and *some other* entry being by an ADMIN. `$elemMatch` asks for **one** entry that is both, which only 000008 has (Priya approved it herself).
 
 **Rule:** when several conditions must hold for the **same** array element, use `$elemMatch`.
 
-(Paste the section 2 block again to undo this change.)
-
 ### 4.9 Text patterns: `$regex`
 ```js
-db.products.find({ name: { $regex: "^S" } }, { name: 1 })
+db.requests.find({ title: { $regex: "cloud", $options: "i" } }, { _id: 0, requestNo: 1, title: 1 })
 ```
-**Result:** Stapler. `^S` = starts with a capital S.
+**Result:** 000008 "Vendor payment for cloud credits", 000010 "Training budget for cloud certification". `$options: "i"` = ignore case. Same as `{ title: /cloud/i }`. SQL: `WHERE LOWER(title) LIKE '%cloud%'`.
 
 ```js
-db.products.find({ name: { $regex: "book", $options: "i" } }, { name: 1 })
+db.requests.find({ title: { $regex: "^New" } }, { _id: 0, title: 1 })
 ```
-**Result:** Notebook, Bookshelf. `$options: "i"` = ignore case. Same as `{ name: /book/i }`. SQL: `WHERE LOWER(name) LIKE '%book%'`.
+**Result:** "New laptop for data team". `^` = starts with.
 
 ### 4.10 Projection: choose the fields
 
 The second argument of `find`. `1` = include, `0` = exclude.
 ```js
-db.products.find({ _id: 1 }, { name: 1, price: 1 })
+db.users.find({ role: "REVIEWER" }, { name: 1, email: 1 })
 ```
-**Result:** `{ _id: 1, name: 'Laptop', price: 55000 }`. `_id` comes along unless you exclude it:
+**Result:** Ravi and Meena, each with `_id`, `name`, `email`. `_id` comes along unless you exclude it:
 
 ```js
-db.products.find({ _id: 1 }, { _id: 0, name: 1, price: 1 })
+db.users.find({ role: "REVIEWER" }, { _id: 0, name: 1, email: 1 })
 ```
-**Result:** `{ name: 'Laptop', price: 55000 }`
+**Result:** `{ name: 'Ravi Kumar', email: 'ravi.reviewer@approvalflow.test' }`, `{ name: 'Meena Iyer', email: 'meena.reviewer@approvalflow.test' }`
 
 ```js
-db.products.find({ _id: 1 }, { reviews: 0, tags: 0 })
+db.users.findOne({ email: "asha@approvalflow.test" }, { passwordHash: 0 })
 ```
-**Result:** every field **except** `reviews` and `tags`.
-Do not mix include and exclude in one projection (`{ name: 1, tags: 0 }` is an error). `_id: 0` is the only exception.
+**Result:** every field of Asha **except** `passwordHash`. Excluding is how an API avoids ever sending password hashes.
+Do not mix include and exclude in one projection (`{ name: 1, passwordHash: 0 }` is an error). `_id: 0` is the only exception.
 
 ### 4.11 Sort, limit, skip
-
+The 3 newest requests:
 ```js
-db.products.find({}, { _id: 0, name: 1, price: 1 }).sort({ price: -1 }).limit(3)
+db.requests.find({}, { _id: 0, requestNo: 1, createdAt: 1 }).sort({ createdAt: -1 }).limit(3)
 ```
-**Result:** Laptop 55000, Desk Chair 8500, Bookshelf 6200. `1` = ascending, `-1` = descending. "The 3 most expensive."
+**Result:** 000010 (Nov 29), 000009 (Nov 28 16:00), 000004 (Nov 28 15:00). `1` = ascending, `-1` = descending.
 
+Users by role, then by name:
 ```js
-db.products.find({}, { _id: 0, name: 1, category: 1, price: 1 }).sort({ category: 1, price: -1 })
+db.users.find({}, { _id: 0, role: 1, name: 1 }).sort({ role: 1, name: 1 })
 ```
-**Result:** sorted by category A→Z, and inside each category by price high→low: Electronics (Laptop, Headphones, Mouse), Furniture (Desk Chair, Bookshelf), Stationery (Stapler, Notebook, Pen).
+**Result:** ADMIN Priya Sharma; REVIEWER Meena Iyer, Ravi Kumar; USER Asha Nair, Divya Menon, Karthik Raj, Suresh Babu.
 
-**Paging:** page 2, 3 per page, by name.
+**Paging:** page 2 of the users list, 3 per page, by name:
 ```js
-db.products.find({}, { _id: 0, name: 1 }).sort({ name: 1 }).skip(3).limit(3)
+db.users.find({}, { _id: 0, name: 1 }).sort({ name: 1 }).skip(3).limit(3)
 ```
-**Result:** Laptop, Mouse, Notebook. (Page 1 is Bookshelf, Desk Chair, Headphones.) `skip = (page - 1) × size`.
+**Result:** Meena Iyer, Priya Sharma, Ravi Kumar. (Page 1 is Asha, Divya, Karthik.) `skip = (page - 1) × size`.
 
 ### 4.12 Counting and distinct values
 ```js
-db.products.countDocuments()
-db.products.countDocuments({ stock: 0 })
-db.products.distinct("category")
-db.products.distinct("tags")
+db.requests.countDocuments()
+db.requests.countDocuments({ status: "DRAFT" })
+db.requests.distinct("category")
+db.requests.distinct("assignedReviewer.name")
 ```
-**Result:** `8`; `2`; `[ 'Electronics', 'Furniture', 'Stationery' ]`; `[ 'accessory', 'audio', 'computer', 'home', 'office', 'paper', 'school' ]`. `distinct` on an array field lists each element once.
+**Result:** `13`; `3`; `[ 'FINANCE', 'GENERAL', 'HR', 'IT', 'PROCUREMENT' ]`; `[ 'Meena Iyer', 'Ravi Kumar' ]`.
 
 ---
 
@@ -346,179 +362,225 @@ The result tells you what happened:
 
 **Always use an update operator** (`$set`, `$inc`, ...). Without one, the whole document is replaced (see `replaceOne` below).
 
-Reset the data (section 2) before this section.
+**Reset the data** (`mongosh scripts/00-reset-data.js`) before this section.
 
 ### 5.1 Field operators
 
 | Operator | Does | Example |
 |---|---|---|
-| `$set` | set a field (creates it if missing) | `{ $set: { price: 650 } }` |
-| `$unset` | remove a field | `{ $unset: { discount: "" } }` |
-| `$inc` | add a number (negative = subtract) | `{ $inc: { stock: -1 } }` |
-| `$mul` | multiply a number | `{ $mul: { price: 1.1 } }` |
-| `$rename` | rename a field | `{ $rename: { stock: "quantity" } }` |
-| `$min` / `$max` | set only if the new value is lower / higher | `{ $min: { price: 500 } }` |
+| `$set` | set a field (creates it if missing) | `{ $set: { priority: "MEDIUM" } }` |
+| `$unset` | remove a field | `{ $unset: { tempNote: "" } }` |
+| `$inc` | add a number (negative = subtract) | `{ $inc: { version: 1 } }` |
+| `$mul` | multiply a number | `{ $mul: { "slaHours.LOW": 2 } }` |
+| `$rename` | rename a field | `{ $rename: { lastLoginAt: "lastSeenAt" } }` |
+| `$min` / `$max` | set only if the new value is lower / higher | `{ $min: { "slaHours.CRITICAL": 6 } }` |
 | `$currentDate` | set to the server's current date | `{ $currentDate: { updatedAt: true } }` |
 
+Asha edits her DRAFT 000004:
 ```js
-db.products.updateOne({ _id: 2 }, { $set: { price: 650, color: "black" } })
-db.products.findOne({ _id: 2 }, { _id: 0, price: 1, color: 1 })
+db.requests.updateOne({ requestNo: "REQ-2026-000004" }, { $set: { title: "Ergonomic chairs (6 seats)", priority: "MEDIUM" } })
+db.requests.findOne({ requestNo: "REQ-2026-000004" }, { _id: 0, title: 1, priority: 1 })
 ```
-**Result:** `matchedCount: 1, modifiedCount: 1`, then `{ price: 650, color: 'black' }`. `color` did not exist; `$set` created it.
+**Result:** `matchedCount: 1, modifiedCount: 1`, then `{ title: 'Ergonomic chairs (6 seats)', priority: 'MEDIUM' }`.
+
+`$set` can also **create** a field. Add a note, then remove it with `$unset`:
+```js
+db.requests.updateOne({ requestNo: "REQ-2026-000004" }, { $set: { tempNote: "call the vendor" } })
+db.requests.updateOne({ requestNo: "REQ-2026-000004" }, { $unset: { tempNote: "" } })
+db.requests.findOne({ requestNo: "REQ-2026-000004" }, { _id: 0, tempNote: 1 })
+```
+**Result:** `{}`: the field is gone. (The `""` value is ignored; any value works.)
+
+Every save adds 1 to `version`:
+```js
+db.requests.updateOne({ requestNo: "REQ-2026-000004" }, { $inc: { version: 1 } })
+db.requests.findOne({ requestNo: "REQ-2026-000004" }, { _id: 0, version: 1 })
+```
+**Result:** `{ version: 3 }` (it was 2). `$inc` is **atomic**: two saves at the same moment cannot lose a count, unlike "read version, add 1, write it back".
+
+The admin doubles the SLA for LOW priority (the setting lives in `workflow_config`):
+```js
+db.workflow_config.updateOne({ _id: "WORKFLOW" }, { $mul: { "slaHours.LOW": 2 } })
+db.workflow_config.findOne({}, { _id: 0, slaHours: 1 })
+```
+**Result:** `{ slaHours: { CRITICAL: 8, HIGH: 24, MEDIUM: 48, LOW: 144 } }` (72 × 2).
+
+`$min` / `$max`: change only if the new value is lower / higher:
+```js
+db.workflow_config.updateOne({ _id: "WORKFLOW" }, { $min: { "slaHours.CRITICAL": 12 } })
+db.workflow_config.updateOne({ _id: "WORKFLOW" }, { $min: { "slaHours.CRITICAL": 6 } })
+db.workflow_config.findOne({}, { _id: 0, "slaHours.CRITICAL": 1 })
+```
+**Result:** the first has `modifiedCount: 0` (12 is not lower than 8); the second has `modifiedCount: 1`; CRITICAL is now `6`.
 
 ```js
-db.products.updateOne({ _id: 7 }, { $unset: { discount: "" } })
-db.products.findOne({ _id: 7 }, { _id: 0, discount: 1 })
+db.users.updateOne({ name: "Suresh Babu" }, { $rename: { lastLoginAt: "lastSeenAt" } })
+db.users.findOne({ name: "Suresh Babu" }, { _id: 0, lastLoginAt: 1, lastSeenAt: 1 })
 ```
-**Result:** `modifiedCount: 1`, then `{}`: the field is gone. (The `""` value is ignored; any value works.)
+**Result:** `{ lastSeenAt: ISODate('2026-10-08T09:55:00.000Z') }`. The old name is gone.
 
 ```js
-db.products.updateOne({ _id: 4 }, { $inc: { stock: -100 } })
-db.products.findOne({ _id: 4 }, { _id: 0, stock: 1 })
+db.requests.updateOne({ requestNo: "REQ-2026-000004" }, { $currentDate: { updatedAt: true } })
+db.requests.findOne({ requestNo: "REQ-2026-000004" }, { _id: 0, updatedAt: 1 })
 ```
-**Result:** `{ stock: 900 }`. Selling 100 pens. `$inc` is **atomic**: two people selling at the same moment cannot lose an update, unlike "read stock, subtract, write it back".
+**Result:** `{ updatedAt: ISODate('<now>') }`. The time comes from the **database server**, not from the client's clock (rule BR-12).
 
+**Several operators in one update** are one atomic change. This is how the project saves an edit:
 ```js
-db.products.updateOne({ _id: 3 }, { $mul: { price: 1.5 } })
-db.products.findOne({ _id: 3 }, { _id: 0, price: 1 })
+db.requests.updateOne(
+  { requestNo: "REQ-2026-000010" },
+  { $set: { title: "Cloud certification for three engineers" }, $inc: { version: 1 }, $currentDate: { updatedAt: true } }
+)
+db.requests.findOne({ requestNo: "REQ-2026-000010" }, { _id: 0, title: 1, version: 1 })
 ```
-**Result:** `{ price: 90 }` (60 × 1.5).
-
-```js
-db.products.updateOne({ _id: 5 }, { $rename: { stock: "quantity" } })
-db.products.findOne({ _id: 5 }, { _id: 0, stock: 1, quantity: 1 })
-```
-**Result:** `{ quantity: 0 }`. `stock` no longer exists on the Desk Chair.
-
-```js
-db.products.updateOne({ _id: 1 }, { $min: { price: 60000 } })
-db.products.updateOne({ _id: 1 }, { $min: { price: 50000 } })
-db.products.findOne({ _id: 1 }, { _id: 0, price: 1 })
-```
-**Result:** the first has `modifiedCount: 0` (60000 is not lower than 55000); the second has `modifiedCount: 1`; the price is `50000`. Handy for "lowest price seen".
-
-```js
-db.products.updateOne({ _id: 6 }, { $currentDate: { updatedAt: true } })
-db.products.findOne({ _id: 6 }, { _id: 0, updatedAt: 1 })
-```
-**Result:** `{ updatedAt: ISODate('<now>') }`. The time comes from the **database server**, not from the client.
-
-**Several operators in one update** (one atomic change):
-```js
-db.products.updateOne({ _id: 8 }, { $set: { stock: 40 }, $inc: { price: 10 }, $currentDate: { updatedAt: true } })
-db.products.findOne({ _id: 8 }, { _id: 0, stock: 1, price: 1 })
-```
-**Result:** `{ price: 260, stock: 40 }`
+**Result:** `{ title: 'Cloud certification for three engineers', version: 2 }`
 
 ### 5.2 Array operators
 
 | Operator | Does | Example |
 |---|---|---|
-| `$push` | append (duplicates allowed) | `{ $push: { tags: "sale" } }` |
+| `$push` | append (duplicates allowed) | `{ $push: { tags: "urgent" } }` |
 | `$push` + `$each` | append several | `{ $push: { tags: { $each: ["a", "b"] } } }` |
-| `$addToSet` | append only if not already there | `{ $addToSet: { tags: "sale" } }` |
-| `$pull` | remove every element that matches | `{ $pull: { tags: "sale" } }` |
+| `$addToSet` | append only if not already there | `{ $addToSet: { tags: "urgent" } }` |
+| `$pull` | remove every element that matches | `{ $pull: { tags: "urgent" } }` |
 | `$pop` | remove the last (`1`) or first (`-1`) element | `{ $pop: { tags: 1 } }` |
 
+The sample requests have no `tags` yet; `$push` creates the array:
 ```js
-db.products.updateOne({ _id: 4 }, { $push: { tags: "blue" } })
-db.products.updateOne({ _id: 4 }, { $push: { tags: "blue" } })
-db.products.findOne({ _id: 4 }, { _id: 0, tags: 1 })
+db.requests.updateOne({ requestNo: "REQ-2026-000005" }, { $push: { tags: "urgent" } })
+db.requests.updateOne({ requestNo: "REQ-2026-000005" }, { $push: { tags: "urgent" } })
+db.requests.findOne({ requestNo: "REQ-2026-000005" }, { _id: 0, tags: 1 })
 ```
-**Result:** `{ tags: [ 'school', 'blue', 'blue' ] }`. `$push` added it twice.
+**Result:** `{ tags: [ 'urgent', 'urgent' ] }`. `$push` added it twice.
 
 ```js
-db.products.updateOne({ _id: 4 }, { $pull: { tags: "blue" } })
-db.products.updateOne({ _id: 4 }, { $addToSet: { tags: "blue" } })
-db.products.updateOne({ _id: 4 }, { $addToSet: { tags: "blue" } })
-db.products.findOne({ _id: 4 }, { _id: 0, tags: 1 })
+db.requests.updateOne({ requestNo: "REQ-2026-000005" }, { $pull: { tags: "urgent" } })
+db.requests.updateOne({ requestNo: "REQ-2026-000005" }, { $addToSet: { tags: "urgent" } })
+db.requests.updateOne({ requestNo: "REQ-2026-000005" }, { $addToSet: { tags: "urgent" } })
+db.requests.findOne({ requestNo: "REQ-2026-000005" }, { _id: 0, tags: 1 })
 ```
-**Result:** `$pull` removed both copies; the first `$addToSet` added one (`modifiedCount: 1`), the second did nothing (`modifiedCount: 0`): `{ tags: [ 'school', 'blue' ] }`.
+**Result:** `$pull` removed both copies; the first `$addToSet` added one (`modifiedCount: 1`), the second did nothing (`modifiedCount: 0`): `{ tags: [ 'urgent' ] }`.
 
 ```js
-db.products.updateOne({ _id: 4 }, { $push: { tags: { $each: ["writing", "cheap"] } } })
-db.products.updateOne({ _id: 4 }, { $pop: { tags: 1 } })
-db.products.findOne({ _id: 4 }, { _id: 0, tags: 1 })
+db.requests.updateOne({ requestNo: "REQ-2026-000005" }, { $push: { tags: { $each: ["server", "month-end"] } } })
+db.requests.updateOne({ requestNo: "REQ-2026-000005" }, { $pop: { tags: 1 } })
+db.requests.findOne({ requestNo: "REQ-2026-000005" }, { _id: 0, tags: 1 })
 ```
-**Result:** `{ tags: [ 'school', 'blue', 'writing' ] }`. `$each` added two; `$pop: 1` removed the last one (`cheap`).
+**Result:** `{ tags: [ 'urgent', 'server' ] }`. `$each` added two; `$pop: 1` removed the last one (`month-end`).
 
+The project's real array is `history`. A status change appends an entry:
 ```js
-db.products.updateOne({ _id: 2 }, { $push: { reviews: { user: "divya", stars: 5 } } })
-db.products.updateOne({ _id: 2 }, { $pull: { reviews: { stars: { $lt: 3 } } } })
-db.products.findOne({ _id: 2 }, { _id: 0, reviews: 1 })
+db.requests.updateOne(
+  { requestNo: "REQ-2026-000003" },
+  { $set: { status: "APPROVED" },
+    $push: { history: { action: "APPROVED", fromStatus: "PENDING", toStatus: "APPROVED",
+                        performedBy: { userId: ObjectId("6744b0a1f1a2b3c4d5e6f002"), name: "Ravi Kumar", role: "REVIEWER" },
+                        remarks: "Budget available", at: new Date() } } }
+)
+db.requests.findOne({ requestNo: "REQ-2026-000003" }, { _id: 0, status: 1, "history.action": 1 })
 ```
-**Result:** `{ reviews: [ { user: 'asha', stars: 4 }, { user: 'divya', stars: 5 } ] }`. `$pull` with a condition removed meena's 2-star review.
+**Result:** `{ status: 'APPROVED', history: [ { action: 'CREATED' }, { action: 'SUBMITTED' }, { action: 'APPROVED' } ] }`. The status and its history entry change together, in one update.
+
+`$pull` with a **condition** removes every matching element:
+```js
+db.requests.updateOne({ requestNo: "REQ-2026-000001" }, { $pull: { history: { "performedBy.role": "SYSTEM" } } })
+db.requests.findOne({ requestNo: "REQ-2026-000001" }).history.map(h => h.action)
+```
+**Result:** `[ 'CREATED', 'SUBMITTED', 'APPROVED' ]`: the CLOSED and ARCHIVED entries (done by SYSTEM) were removed. (A real application never deletes history: this is only to show the operator.)
 
 ### 5.3 `updateMany`
+Send a reminder flag to every open DRAFT:
 ```js
-db.products.updateMany({ category: "Stationery" }, { $inc: { price: 5 } })
-db.products.find({ category: "Stationery" }, { _id: 0, name: 1, price: 1 })
+db.requests.updateMany({ status: "DRAFT", deleted: false }, { $set: { reminderSent: true }, $currentDate: { updatedAt: true } })
 ```
-**Result:** `matchedCount: 3, modifiedCount: 3`. Every Stationery price went up by 5. After the steps above: Notebook 95, Pen 25, Stapler 265.
+**Result:** `matchedCount: 2, modifiedCount: 2` (000004 and 000010; 000007 is deleted).
 
+An update that matches nothing is **not an error**:
 ```js
-db.products.updateMany({ stock: 0 }, { $set: { status: "OUT_OF_STOCK" } })
+db.requests.updateMany({ status: "ON_HOLD" }, { $set: { reminderSent: true } })
 ```
-**Result:** `matchedCount: 0` at this point. In 5.1 the Stapler got `stock: 40` and the Desk Chair's `stock` was renamed to `quantity`, so no product has `stock: 0` any more. An update that finds nothing is **not an error**: always check `matchedCount`. On fresh data, the same update matches 2 (Desk Chair, Stapler).
+**Result:** `matchedCount: 0, modifiedCount: 0`. Always check `matchedCount` when "nothing happened" matters.
 
 ### 5.4 Upsert: update, or insert if missing
+The first request of 2027 needs a new counter:
 ```js
-db.products.updateOne(
-  { name: "Lamp" },
-  { $set: { price: 900, stock: 15 }, $setOnInsert: { category: "Home", createdAt: new Date() } },
+db.counters.updateOne(
+  { _id: "requestNo-2027" },
+  { $inc: { seq: 1 }, $setOnInsert: { createdAt: new Date() } },
   { upsert: true }
 )
+db.counters.findOne({ _id: "requestNo-2027" })
 ```
-**Result:** first run `insertedId: ObjectId('...'), matchedCount: 0, upsertedCount: 1`: there was no Lamp, so it was created from the filter + `$set` + `$setOnInsert`. Run it again: `matchedCount: 1, modifiedCount: 0, upsertedCount: 0`. The values are already the same, and `$setOnInsert` is skipped, so `createdAt` keeps its first value.
+**Result:** first run `insertedId: 'requestNo-2027', matchedCount: 0, upsertedCount: 1`, and the counter has `seq: 1`: it was created from the filter + `$inc` + `$setOnInsert`. Run both lines again: `matchedCount: 1, upsertedCount: 0`, `seq: 2`, and `createdAt` keeps its first value (`$setOnInsert` runs only on insert).
 
 ### 5.5 `replaceOne`: replaces the whole document
 ```js
-db.products.replaceOne({ _id: 6 }, { name: "Bookshelf", price: 5900 })
-db.products.findOne({ _id: 6 })
+db.requests.replaceOne({ requestNo: "REQ-2026-000007" }, { requestNo: "REQ-2026-000007", title: "Duplicate printer request" })
+db.requests.findOne({ requestNo: "REQ-2026-000007" })
 ```
-**Result:** `{ _id: 6, name: 'Bookshelf', price: 5900 }`. `category`, `stock` and `tags` are **gone**. That is why updates use `$set`: it changes only the fields you name.
+**Result:** `{ _id: ObjectId('6744c0a1f1a2b3c4d5e6f707'), requestNo: 'REQ-2026-000007', title: 'Duplicate printer request' }`. `status`, `createdBy`, `history` and every other field are **gone**. That is why updates use `$set`: it changes only the fields you name.
 
 ### 5.6 `findOneAndUpdate`: update and get the document back
+The next request number, in one atomic step:
 ```js
-db.products.findOneAndUpdate({ _id: 7 }, { $inc: { stock: -1 } }, { returnDocument: "after", projection: { _id: 0, name: 1, stock: 1 } })
+db.counters.findOneAndUpdate({ _id: "requestNo-2026" }, { $inc: { seq: 1 } }, { returnDocument: "after" })
 ```
-**Result:** `{ name: 'Headphones', stock: 34 }`, the document **after** the change, in the same atomic step. Use `returnDocument: "before"` to get the old value.
+**Result:** `{ _id: 'requestNo-2026', seq: Long('14') }`: the document **after** the change. The next request is REQ-2026-000014. Use `returnDocument: "before"` to get the old value.
 
 ---
 
 ## 6. Delete
 
-Reset the data (section 2) first.
+**Reset the data** first.
 
 ```text
 db.<collection>.deleteOne( <filter> )    // the first match
 db.<collection>.deleteMany( <filter> )   // every match
 ```
 
+**This project rarely deletes for real.** Requests are *soft-deleted* (`deleted: true`), users are *deactivated*, audit entries are never removed. The one collection that is hard-deleted is `revoked_tokens` (logged-out login tokens), so we practise on it. Create three tokens first:
+
 ```js
-db.products.deleteOne({ _id: 8 })
+db.revoked_tokens.insertMany([
+  { jti: "token-a", userId: ObjectId("6744b0a1f1a2b3c4d5e6f004"), revokedAt: ISODate("2026-11-01T10:00:00Z"), expiresAt: ISODate("2026-11-01T11:00:00Z") },
+  { jti: "token-b", userId: ObjectId("6744b0a1f1a2b3c4d5e6f004"), revokedAt: ISODate("2026-11-02T10:00:00Z"), expiresAt: ISODate("2026-11-02T11:00:00Z") },
+  { jti: "token-c", userId: ObjectId("6744b0a1f1a2b3c4d5e6f005"), revokedAt: ISODate("2026-11-03T10:00:00Z"), expiresAt: ISODate("2026-11-03T11:00:00Z") }
+])
+```
+
+```js
+db.revoked_tokens.deleteOne({ jti: "token-c" })
 ```
 **Result:** `{ acknowledged: true, deletedCount: 1 }`. Run it again: `deletedCount: 0`, no error.
 
 ```js
-db.products.deleteMany({ category: "Stationery" })
-db.products.countDocuments()
+db.revoked_tokens.deleteMany({ userId: ObjectId("6744b0a1f1a2b3c4d5e6f004") })
+db.revoked_tokens.countDocuments()
 ```
-**Result:** `deletedCount: 2` (Notebook and Pen; the Stapler is already gone), then `5`.
+**Result:** `deletedCount: 2` (both of Asha's tokens), then `0`.
+
+`findOneAndDelete` returns what it removed. Purge the oldest soft-deleted request:
+```js
+db.requests.findOneAndDelete({ deleted: true }, { sort: { createdAt: 1 }, projection: { _id: 0, requestNo: 1, title: 1 } })
+db.requests.countDocuments()
+```
+**Result:** `{ requestNo: 'REQ-2026-000007', title: 'Duplicate printer request' }`, then `12`.
+
+The **soft delete** the project really uses is an update:
+```js
+db.requests.updateOne(
+  { requestNo: "REQ-2026-000010", status: "DRAFT", deleted: false },
+  { $set: { deleted: true, deletedAt: new Date() }, $inc: { version: 1 } }
+)
+db.requests.countDocuments({ deleted: false })
+```
+**Result:** `matchedCount: 1`, then `11`. The document is still stored (for audit) but every list filters on `deleted: false`, so it disappears for users.
 
 ```js
-db.products.findOneAndDelete({ category: "Furniture" }, { sort: { price: 1 } })
+db.revoked_tokens.drop()
+show collections
 ```
-**Result:** returns the deleted document: the cheaper Furniture item, the Bookshelf.
-
-```js
-db.products.deleteMany({})
-db.products.countDocuments()
-db.products.drop()
-```
-**Result:** `deleteMany({})` removes every document but keeps the (empty) collection and its indexes; `drop()` removes the collection itself. **`deleteMany({})` with an empty filter deletes everything**, so double-check filters before you run a delete.
-
-In real applications, records are often **not** deleted: a `deleted: true` flag (soft delete) or `active: false` keeps the history. The approval workflow does this (see [01-crud-cheatsheet.md](01-crud-cheatsheet.md), D1).
+**Result:** `true`, and `revoked_tokens` is no longer listed. `drop()` removes a collection **and** its indexes. `deleteMany({})` would remove every document but keep the empty collection. **Double-check every filter before you run a delete:** `deleteMany({})` with an empty filter deletes everything.
 
 ---
 
@@ -545,80 +607,84 @@ In real applications, records are often **not** deleted: a `deleted: true` flag 
 
 ## 8. Try it yourself
 
-Each question starts from **fresh data**: paste the section 2 block before each one. Answers are below each question; try before you open them.
+Each question starts from **fresh data**: run `mongosh scripts/00-reset-data.js` before each one. Answers are below each question; try before you open them.
 
-**Q1.** Names and prices of Electronics cheaper than 3000, cheapest first.
+**Q1.** `requestNo` and `priority` of every IT request that is not CLOSED, newest first.
 <details><summary>Answer</summary>
 
 ```js
-db.products.find({ category: "Electronics", price: { $lt: 3000 } }, { _id: 0, name: 1, price: 1 }).sort({ price: 1 })
+db.requests.find({ category: "IT", status: { $ne: "CLOSED" } }, { _id: 0, requestNo: 1, priority: 1 }).sort({ createdAt: -1 })
 ```
-Mouse 700, Headphones 2500.
+**Result:** 000003 MEDIUM, 000005 CRITICAL, 000013 LOW. (000001 is IT but CLOSED.)
 </details>
 
-**Q2.** Products tagged `school` that are in stock (stock more than 0).
+**Q2.** Requests assigned to Meena that are still waiting (PENDING or ESCALATED).
 <details><summary>Answer</summary>
 
 ```js
-db.products.find({ tags: "school", stock: { $gt: 0 } }, { _id: 0, name: 1 })
+db.requests.find({ "assignedReviewer.name": "Meena Iyer", status: { $in: ["PENDING", "ESCALATED"] } }, { _id: 0, requestNo: 1, status: 1 })
 ```
-Notebook, Pen.
+**Result:** 000005 ESCALATED, 000009 PENDING.
 </details>
 
-**Q3.** How many products have a rating average of at least 4?
+**Q3.** How many active USER accounts are there?
 <details><summary>Answer</summary>
 
 ```js
-db.products.countDocuments({ "rating.avg": { $gte: 4 } })
+db.users.countDocuments({ role: "USER", active: true })
 ```
-`5` (Laptop, Mouse, Notebook, Desk Chair, Headphones). The Bookshelf has no rating, so it does not match.
+**Result:** `3` (Asha, Karthik, Divya; Suresh is inactive).
 </details>
 
-**Q4.** Products that have **no** `rating` **or** are out of stock.
+**Q4.** Requests that were rejected at some point **or** breached their SLA.
 <details><summary>Answer</summary>
 
 ```js
-db.products.find({ $or: [{ rating: { $exists: false } }, { stock: 0 }] }, { _id: 0, name: 1 })
+db.requests.find({ $or: [{ "history.action": "REJECTED" }, { "sla.breached": true }] }, { _id: 0, requestNo: 1 })
 ```
-Desk Chair, Bookshelf, Stapler.
+**Result:** 000002, 000005, 000008, 000011, 000013. Rejected: 000002, 000011, 000013. Breached: 000005, 000008.
 </details>
 
-**Q5.** Restock the Stapler: add 25 to its stock and add the tag `restocked` (only once, however many times you run it).
+**Q5.** Karthik logged in just now: set his `lastLoginAt` to the server time. Run it and read it back.
 <details><summary>Answer</summary>
 
 ```js
-db.products.updateOne({ name: "Stapler" }, { $inc: { stock: 25 }, $addToSet: { tags: "restocked" } })
+db.users.updateOne({ email: "karthik@approvalflow.test" }, { $currentDate: { lastLoginAt: true } })
+db.users.findOne({ email: "karthik@approvalflow.test" }, { _id: 0, lastLoginAt: 1 })
 ```
-Running it twice adds stock twice (25 + 25) but the tag only once. Ask: which part is safe to repeat?
+**Result:** `matchedCount: 1, modifiedCount: 1`, then `{ lastLoginAt: ISODate('<now>') }`.
 </details>
 
-**Q6.** A 10 % price cut on every Furniture item, and record when it happened.
+**Q6.** Add the tag `finance-review` to every FINANCE request, never twice. Run it twice and compare `modifiedCount`.
 <details><summary>Answer</summary>
 
 ```js
-db.products.updateMany({ category: "Furniture" }, { $mul: { price: 0.9 }, $currentDate: { updatedAt: true } })
+db.requests.updateMany({ category: "FINANCE" }, { $addToSet: { tags: "finance-review" } })
+db.requests.updateMany({ category: "FINANCE" }, { $addToSet: { tags: "finance-review" } })
 ```
-`matchedCount: 2`. Desk Chair 7650, Bookshelf 5580.
+**Result:** first run `matchedCount: 3, modifiedCount: 3` (000008, 000010, 000011); second run `matchedCount: 3, modifiedCount: 0`: the tag was already there.
 </details>
 
-**Q7.** Remove the `accessory` tag from every product that has it.
+**Q7.** Change Ravi's email to `ravi.k@approvalflow.test` and add 1 to his `version`, in one update.
 <details><summary>Answer</summary>
 
 ```js
-db.products.updateMany({ tags: "accessory" }, { $pull: { tags: "accessory" } })
+db.users.updateOne({ name: "Ravi Kumar" }, { $set: { email: "ravi.k@approvalflow.test" }, $inc: { version: 1 } })
+db.users.findOne({ name: "Ravi Kumar" }, { _id: 0, email: 1, version: 1 })
 ```
-`modifiedCount: 2` (Mouse, Headphones).
+**Result:** `{ email: 'ravi.k@approvalflow.test', version: 1 }`.
 </details>
 
-**Q8.** Delete every product that is out of stock **and** costs less than 1000.
+**Q8.** Soft-delete Asha's DRAFT REQ-2026-000004 (only if it is still a DRAFT and not deleted). Then try the same on her PENDING request 000003. What is different?
 <details><summary>Answer</summary>
 
 ```js
-db.products.deleteMany({ stock: 0, price: { $lt: 1000 } })
+db.requests.updateOne({ requestNo: "REQ-2026-000004", status: "DRAFT", deleted: false }, { $set: { deleted: true, deletedAt: new Date() } })
+db.requests.updateOne({ requestNo: "REQ-2026-000003", status: "DRAFT", deleted: false }, { $set: { deleted: true, deletedAt: new Date() } })
 ```
-`deletedCount: 1` (Stapler). The Desk Chair is out of stock but costs 8500.
+**Result:** the first gives `matchedCount: 1`; the second gives `matchedCount: 0`. The filter **is** the rule "only DRAFTs can be deleted": 000003 is PENDING, so nothing matches and nothing changes. The API turns that into 409 NOT_EDITABLE. This is the *guarded update*, explained in [01-crud-cheatsheet.md](01-crud-cheatsheet.md).
 </details>
 
-**Practise more:** [exercise/basic-practice.md](../exercise/basic-practice.md) has 32 short exercises with answers on this same data, for CRUD, aggregation, indexes and transactions.
+**Practise more:** [exercise/basic-practice.md](../exercise/basic-practice.md) has short exercises with answers on this same data, for CRUD, aggregation, indexes and transactions.
 
-**Next:** the same operators on the approval-workflow data, with SQL equivalents and the "guarded update" pattern: [01-crud-cheatsheet.md](01-crud-cheatsheet.md).
+**Next:** the business patterns built from these operators (guarded updates, counters, soft delete), with SQL equivalents: [01-crud-cheatsheet.md](01-crud-cheatsheet.md).
