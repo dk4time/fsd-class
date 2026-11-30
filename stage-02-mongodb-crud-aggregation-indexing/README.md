@@ -36,11 +36,14 @@ stage-02-mongodb-crud-aggregation-indexing/
 │   ├── 08-explain-performance.js 50,000 documents: COLLSCAN vs IXSCAN, ESR, covered queries
 │   └── 09-schema-validation.js   $jsonSchema validators
 ├── docs/
+│   ├── 00-crud-basics.md         START HERE: CRUD syntax and every operator on a tiny products collection
 │   ├── 01-crud-cheatsheet.md     syntax + 35 live CRUD queries (purpose, Compass filter, expected result)
 │   ├── 02-aggregation-guide.md   syntax + 14 live pipelines
 │   ├── 03-indexing-and-explain.md ESR, explain() + 12 live index demos (13 docs and 50,000 docs)
 │   └── 04-transactions-optional.md when you need them + a live 4-step transaction demo
-├── exercises/practice.md         15 exercises + "apply to your FSD-xx"
+├── exercise/
+│   ├── basic-practice.md         32 short exercises with answers: CRUD, aggregation, indexes, transactions (products + orders)
+│   └── practice.md               15 exercises on the approval data + "apply to your FSD-xx"
 ├── TRAINER-NOTES.md              timing, prompts, common mistakes (remove before sharing)
 ├── TRAINER-ANSWERS.md            exercise answers as paste-one-at-a-time queries for a live demo (remove before sharing)
 └── TRAINER-SOLUTIONS.js          the same answers as one runnable script (remove before sharing)
@@ -85,6 +88,7 @@ Script 08 uses its own `requests_perf` collection and needs no reset.
 
 | Step | Do this | Script / doc |
 |---|---|---|
+| 0 | New to MongoDB? Work through [00-crud-basics](docs/00-crud-basics.md) and Part A of [basic-practice](exercise/basic-practice.md) first (about 90 minutes). | docs/00 |
 | 1 | Reset the data, then open it in Compass and look at one request with its `history` array. | `00` |
 | 2 | Run `01`. Note why the request number comes from `findOneAndUpdate` and not from `countDocuments() + 1`. | `01` |
 | 3 | Run `02` section by section. Type at least five of the queries yourself in an interactive `mongosh`. | `02`, [cheat sheet](docs/01-crud-cheatsheet.md) |
@@ -93,12 +97,13 @@ Script 08 uses its own `requests_perf` collection and needs no reset.
 | 6 | Run `04`. Why does deleting a DRAFT use `updateOne`? | `04` |
 | 7 | Run `05` and follow each `submit()` call. Draw the three steps (reserve slot → transition → compensate) on paper. | `05` |
 | 8 | In `05`, explain the two-tab scenario: which field made the second click fail? | `05` |
-| 9 | Exercises E1–E7. | [practice](exercises/practice.md) |
+| 9 | Exercises E1–E7. | [practice](exercise/practice.md) |
 
 ### Day 4: Aggregation and indexing
 
 | Step | Do this | Script / doc |
 |---|---|---|
+| 9b | Basic practice Parts B–D (aggregation, indexes, transactions) on the small shop data, as a warm-up. | [basic-practice](exercise/basic-practice.md) |
 | 10 | Run `06`. For 6.1–6.3, write the SQL first, then compare. | `06`, [aggregation guide](docs/02-aggregation-guide.md) |
 | 11 | Study 6.4: one pipeline, three roles. Only the first `$match` changes. This becomes `GET /api/dashboard/stats`. | `06` |
 | 12 | Study 6.7: why does it start from `users` and not from `requests`? | `06` |
@@ -106,7 +111,7 @@ Script 08 uses its own `requests_perf` collection and needs no reset.
 | 14 | Run `07`, wait 60 seconds, then check `db.revoked_tokens.find()` (TTL). | `07` |
 | 15 | Run `08`. For each block, read the plan line and the four numbers aloud. | `08`, [indexing guide](docs/03-indexing-and-explain.md) |
 | 16 | Run `09` and read which rule rejected each bad document. | `09` |
-| 17 | Exercises E8–E15. | [practice](exercises/practice.md) |
+| 17 | Exercises E8–E15. | [practice](exercise/practice.md) |
 
 ---
 

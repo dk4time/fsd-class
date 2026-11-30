@@ -1,7 +1,7 @@
 # Stage 2 · Practice Exercises
 
 Reset before you start: `mongosh scripts/00-reset-data.js`. Then open an interactive shell with `mongosh`, and run `use approval_workflow`.
-Save your answers in `exercises/answers-<your-name>.js` so you can run them again.
+Save your answers in `exercise/answers-<your-name>.js` so you can run them again.
 
 ---
 
