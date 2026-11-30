@@ -20,13 +20,16 @@ On Windows use `start-demo.cmd` (create `backend\.env` first: see the comment in
 
 To point it at another MongoDB, set `DEMO_MONGODB_URI=...` before running the script.
 
+**See the whole system at a glance:** [WORKFLOW.md](WORKFLOW.md) draws the request lifecycle, who may do what, one request end to end, the SYSTEM jobs, login, the backend layers and the screens.
+
 ## What it contains
 ```
 final-project/
 ├── backend/            Spring Boot 4.1 · Java 21 · MongoDB · JWT  (Stages 1–8)
 ├── frontend/           React 19 · Vite · React Router · Axios     (Stages 9–11)
 ├── start-demo.sh/.cmd  one-command local demo (no Docker; Docker arrives in Stage 12)
-└── DEMO-SCRIPT.md      the 25-minute Day 1 walkthrough
+├── DEMO-SCRIPT.md      the 25-minute Day 1 walkthrough
+└── WORKFLOW.md         the complete workflow as diagrams: lifecycle, roles, each action, jobs, security, screens
 ```
 
 ### Backend: everything in the Master PDF
