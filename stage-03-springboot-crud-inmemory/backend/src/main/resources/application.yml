@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: approval-workflow-api
+
+server:
+  port: 8080
+  error:
+    include-stacktrace: never   # never leak stack traces to clients
+
+app:
+  seed:
+    enabled: true               # load the 7 sample users at startup (in memory)
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+    try-it-out-enabled: true
+    display-request-duration: true
+
+logging:
+  level:
+    com.fsd.approvalworkflow: INFO

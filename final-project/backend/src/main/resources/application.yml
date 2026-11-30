@@ -1,0 +1,77 @@
+spring:
+  application:
+    name: approval-workflow-api
+  config:
+    # Read KEY=VALUE pairs from backend/.env if the file exists (it is git-ignored).
+    # Copy .env.example to .env and edit it; real environment variables still win.
+    import: optional:file:.env[.properties]
+
+  mongodb:
+    # Secrets and per-machine settings come from the environment (NFR-03).
+    # The default works for a local MongoDB with no password.
+    # serverSelectionTimeoutMS=5000: if MongoDB is down, fail in 5 s instead of the default 30 s.
+    uri: ${MONGODB_URI:mongodb://localhost:27017/approval_workflow?serverSelectionTimeoutMS=5000}
+
+  data:
+    web:
+      pageable:
+        default-page-size: 10
+        max-page-size: 100      # ?size=5000 is quietly reduced to 100
+
+server:
+  port: ${PORT:8080}
+  error:
+    include-stacktrace: never   # never leak stack traces to clients
+
+app:
+  jwt:
+    # HMAC key, at least 32 characters (longer = HS384/HS512). NO default on purpose: the app will not start without it.
+    # Generate one:  openssl rand -base64 48      and put it in .env as JWT_SECRET=...
+    secret: ${JWT_SECRET:}
+    expiration: ${JWT_EXPIRATION:60m}     # 60 minutes; e.g. 8h for a working day
+    issuer: approval-workflow-api
+    cookie:
+      name: access_token
+      secure: ${COOKIE_SECURE:false}      # true in production (HTTPS only); false for http://localhost
+      same-site: ${COOKIE_SAME_SITE:Lax}  # None + secure=true when frontend and API are on different sites (Stage 12)
+
+  cors:
+    # Browser origins allowed to call the API with cookies. The Vite dev server (Stage 9) by default.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+
+  admin:
+    # First ADMIN account, created only if the database has no ADMIN yet (assumption A-8).
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+    name: ${ADMIN_NAME:Administrator}
+
+  workflow:
+    # HOURS in real use. The classroom demo uses MINUTES so an SLA escalation can be watched live.
+    sla-unit: ${SLA_UNIT:HOURS}
+
+  jobs:
+    enabled: ${JOBS_ENABLED:true}
+    initial-delay-ms: 5000
+    interval-ms: ${JOBS_INTERVAL_MS:60000}   # escalation / auto-close / auto-archive check
+
+  seed:
+    # IF_EMPTY: load the Stage 1 sample data when the database is empty
+    # ALWAYS:   drop and reload on every start   |   OFF: never touch the data
+    mode: ${SEED_MODE:IF_EMPTY}
+    shift-dates-to-now: ${SEED_SHIFT_DATES:false}   # demo only, see SeedProperties
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+    try-it-out-enabled: true
+    display-request-duration: true
+
+logging:
+  level:
+    com.fsd.approvalworkflow: INFO
+    # Uncomment to see every query Spring sends to MongoDB:
+    # org.springframework.data.mongodb.core.MongoTemplate: DEBUG

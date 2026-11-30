@@ -1,0 +1,129 @@
+### Stage 5 API tests
+### Open in IntelliJ IDEA (built in) or VS Code with the "REST Client" extension and click "Send Request".
+### MongoDB and the app must be running: ./mvnw spring-boot:run   (JWT_SECRET must be set in .env)
+###
+### HOW LOGIN WORKS HERE: both clients keep cookies between requests, like a browser.
+### Send a LOGIN request once; every request after it carries the access_token cookie.
+### To switch user, just send another LOGIN request. All sample users: password Password@123.
+
+@api = http://localhost:8080/api
+
+############################################################ 1. Not logged in
+
+### 1.1 Any protected call without a token -> 401 UNAUTHORIZED (common envelope)
+POST {{api}}/auth/logout
+
+### 1.2 Register a new account -> 201, role is always USER (the "role" field is ignored)
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "name": "Lakshmi Rao", "email": "lakshmi@approvalflow.test", "password": "Secret123", "role": "ADMIN" }
+
+### 1.3 Register the same email again (any case) -> 409 EMAIL_EXISTS
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "name": "Lakshmi Again", "email": "LAKSHMI@approvalflow.test", "password": "Secret123" }
+
+### 1.4 Weak password -> 400 (field "password")
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "name": "Weak", "email": "weak@approvalflow.test", "password": "password" }
+
+### 1.5 Wrong password -> 401 BAD_CREDENTIALS ("Invalid email or password")
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "asha@approvalflow.test", "password": "WrongPass1" }
+
+### 1.6 Unknown email -> exactly the same 401 (the API does not reveal which emails exist)
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "nobody@approvalflow.test", "password": "WrongPass1" }
+
+### 1.7 Inactive account -> 403 ACCOUNT_INACTIVE
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "suresh@approvalflow.test", "password": "Password@123" }
+
+############################################################ 2. As Asha (USER)
+
+### 2.1 LOGIN as Asha -> 200, token in body AND Set-Cookie: access_token=...; HttpOnly; SameSite=Lax
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "asha@approvalflow.test", "password": "Password@123" }
+
+### 2.2 Who am I? -> 200 (the cookie from 2.1 is sent automatically)
+GET {{api}}/auth/me
+
+### 2.3 My requests -> 200, only Asha's
+GET {{api}}/requests
+
+### 2.4 Create -> 201
+POST {{api}}/requests
+Content-Type: application/json
+
+{ "title": "Projector for training room", "description": "Ceiling projector for the training room.", "category": "GENERAL", "priority": "LOW" }
+
+### 2.5 Admin area as USER -> 403 FORBIDDEN_ACTION
+GET {{api}}/admin/users
+
+### 2.6 Someone else's request -> 403 NOT_OWNER (Stage 3 rule, now with a real identity)
+GET {{api}}/requests/6744c0a1f1a2b3c4d5e6f705
+
+### 2.7 LOGOUT -> 200, the token is blocked and the cookie is cleared (Max-Age=0)
+POST {{api}}/auth/logout
+
+### 2.8 Same call again -> 401 (no cookie any more)
+GET {{api}}/auth/me
+
+############################################################ 3. As Ravi (REVIEWER)
+
+### 3.1 LOGIN as Ravi
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "ravi.reviewer@approvalflow.test", "password": "Password@123" }
+
+### 3.2 Assigned requests only
+GET {{api}}/requests
+
+### 3.3 Create as REVIEWER -> 403 FORBIDDEN_ACTION (@PreAuthorize)
+POST {{api}}/requests
+Content-Type: application/json
+
+{ "title": "Reviewer request", "description": "Reviewers do not create requests.", "category": "IT", "priority": "LOW" }
+
+############################################################ 4. As Priya (ADMIN)
+
+### 4.1 LOGIN as Priya
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "admin@approvalflow.test", "password": "Password@123" }
+
+### 4.2 All users, newest login first (no passwordHash in the response)
+GET {{api}}/admin/users?sort=lastLoginAt,desc
+
+### 4.3 Reviewers only, search by part of the name
+GET {{api}}/admin/users?role=REVIEWER&q=ra
+
+### 4.4 Sorting by passwordHash is refused -> 400 (field "sort")
+GET {{api}}/admin/users?sort=passwordHash,asc
+
+### 4.5 Dashboard for the whole system
+GET {{api}}/dashboard/stats
+
+############################################################ 5. Bearer header instead of the cookie
+### Paste data.accessToken from any login response below, then send 5.1.
+### Swagger, Postman and mobile apps work this way.
+
+@token = paste-a-token-here
+
+### 5.1 -> 200 with a valid token; 401 "Invalid token." if you change one character
+GET {{api}}/auth/me
+Authorization: Bearer {{token}}

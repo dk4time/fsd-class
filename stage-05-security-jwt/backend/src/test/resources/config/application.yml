@@ -1,0 +1,11 @@
+# Test-only settings. Files in classpath:config/ override classpath:application.yml.
+# Tests need a running MongoDB and use their OWN database, reloaded on every test context.
+spring:
+  mongodb:
+    uri: ${MONGODB_TEST_URI:mongodb://localhost:27017/approval_workflow_stage5_test?serverSelectionTimeoutMS=3000}
+
+app:
+  seed:
+    mode: ALWAYS
+  jwt:
+    secret: test-only-secret-0123456789-abcdefghijklmnopqrstuvwxyz

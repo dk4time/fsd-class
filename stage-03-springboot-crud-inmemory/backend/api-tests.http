@@ -1,0 +1,93 @@
+### Stage 3 API tests
+### Open in IntelliJ IDEA (built in) or VS Code with the "REST Client" extension and click "Send Request".
+### The app must be running: ./mvnw spring-boot:run   (7 sample users are loaded at startup)
+
+@base = http://localhost:8080/api/users
+
+### 1. List all users -> 200, 7 users sorted by name
+GET {{base}}
+
+### 2. Filter by role -> 200, Meena and Ravi
+GET {{base}}?role=REVIEWER
+
+### 3. Filter by role and active -> 200, only Suresh
+GET {{base}}?role=USER&active=false
+
+### 4. Unknown role -> 400 VALIDATION_FAILED (field "role")
+GET {{base}}?role=MANAGER
+
+### 5. Get one -> 200, Priya Sharma (ADMIN)
+GET {{base}}/6744b0a1f1a2b3c4d5e6f001
+
+### 6. Unknown id -> 404 NOT_FOUND
+GET {{base}}/aaaaaaaaaaaaaaaaaaaaaaaa
+
+### 7. Badly formed id -> 400 VALIDATION_FAILED (field "id")
+GET {{base}}/abc
+
+### 8. Create -> 201. "id" and "createdAt" in the body are ignored: the server owns them.
+###    The email is stored in lower case, the name is trimmed, active defaults to true.
+POST {{base}}
+Content-Type: application/json
+
+{
+  "name": "  Lakshmi Rao  ",
+  "email": "Lakshmi@ApprovalFlow.test",
+  "role": "USER",
+  "id": "ffffffffffffffffffffffff",
+  "createdAt": "2000-01-01T00:00:00Z"
+}
+
+### 9. Create with three invalid fields -> 400 with three entries in "errors"
+POST {{base}}
+Content-Type: application/json
+
+{ "name": "A", "email": "not-an-email", "role": "MANAGER" }
+
+### 10. Create with an email that exists (different case) -> 409 EMAIL_EXISTS
+POST {{base}}
+Content-Type: application/json
+
+{ "name": "Asha Again", "email": "ASHA@approvalflow.test", "role": "USER" }
+
+### 11. Update Karthik: promote to REVIEWER -> 200 ("active" missing: unchanged)
+PUT {{base}}/6744b0a1f1a2b3c4d5e6f005
+Content-Type: application/json
+
+{ "name": "Karthik Raj", "email": "karthik@approvalflow.test", "role": "REVIEWER" }
+
+### 12. Update Karthik: deactivate -> 200, active false
+PUT {{base}}/6744b0a1f1a2b3c4d5e6f005
+Content-Type: application/json
+
+{ "name": "Karthik Raj", "email": "karthik@approvalflow.test", "role": "REVIEWER", "active": false }
+
+### 13. Update Karthik to Asha's email -> 409 EMAIL_EXISTS
+PUT {{base}}/6744b0a1f1a2b3c4d5e6f005
+Content-Type: application/json
+
+{ "name": "Karthik Raj", "email": "asha@approvalflow.test", "role": "USER" }
+
+### 14. Delete Suresh -> 200 "User deleted"
+DELETE {{base}}/6744b0a1f1a2b3c4d5e6f007
+
+### 15. Get Suresh again -> 404 NOT_FOUND
+GET {{base}}/6744b0a1f1a2b3c4d5e6f007
+
+### 16. Broken JSON -> 400 MALFORMED_REQUEST
+POST {{base}}
+Content-Type: application/json
+
+{ "name": 
+
+### 17. Not JSON -> 415 UNSUPPORTED_MEDIA_TYPE
+POST {{base}}
+Content-Type: text/plain
+
+hello
+
+### 18. Wrong method -> 405 METHOD_NOT_ALLOWED
+PATCH {{base}}
+
+### 19. URL typo -> 404 NOT_FOUND, still in the envelope
+GET http://localhost:8080/api/usres

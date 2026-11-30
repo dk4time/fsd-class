@@ -1,0 +1,122 @@
+### Stage 4 API tests
+### Open in IntelliJ IDEA (built in) or VS Code with the "REST Client" extension and click "Send Request".
+### MongoDB must be running, then: ./mvnw spring-boot:run   (7 sample users are loaded on first start)
+### Calls 1-19 are the Stage 3 calls: same results, but now the data survives a restart.
+
+@base = http://localhost:8080/api/users
+
+### 1. List -> 200, a PAGE: data.content has 7 users sorted by name, plus page, size, totalElements ...
+GET {{base}}
+
+### 2. Filter by role -> 200, Meena and Ravi
+GET {{base}}?role=REVIEWER
+
+### 3. Filter by role and active -> 200, only Suresh
+GET {{base}}?role=USER&active=false
+
+### 4. Unknown role -> 400 VALIDATION_FAILED (field "role")
+GET {{base}}?role=MANAGER
+
+### 5. Get one -> 200, Priya Sharma (ADMIN)
+GET {{base}}/6744b0a1f1a2b3c4d5e6f001
+
+### 6. Unknown id -> 404 NOT_FOUND
+GET {{base}}/aaaaaaaaaaaaaaaaaaaaaaaa
+
+### 7. Badly formed id -> 400 VALIDATION_FAILED (field "id")
+GET {{base}}/abc
+
+### 8. Create -> 201, version 0. Restart the app and get it again: it is still there.
+POST {{base}}
+Content-Type: application/json
+
+{
+  "name": "  Lakshmi Rao  ",
+  "email": "Lakshmi@ApprovalFlow.test",
+  "role": "USER",
+  "id": "ffffffffffffffffffffffff",
+  "createdAt": "2000-01-01T00:00:00Z"
+}
+
+### 9. Create with three invalid fields -> 400 with three entries in "errors"
+POST {{base}}
+Content-Type: application/json
+
+{ "name": "A", "email": "not-an-email", "role": "MANAGER" }
+
+### 10. Create with an email that exists (different case) -> 409 EMAIL_EXISTS
+POST {{base}}
+Content-Type: application/json
+
+{ "name": "Asha Again", "email": "ASHA@approvalflow.test", "role": "USER" }
+
+### 11. Update Karthik: promote to REVIEWER -> 200, version goes up by 1
+PUT {{base}}/6744b0a1f1a2b3c4d5e6f005
+Content-Type: application/json
+
+{ "name": "Karthik Raj", "email": "karthik@approvalflow.test", "role": "REVIEWER" }
+
+### 12. Update Karthik: deactivate -> 200, active false
+PUT {{base}}/6744b0a1f1a2b3c4d5e6f005
+Content-Type: application/json
+
+{ "name": "Karthik Raj", "email": "karthik@approvalflow.test", "role": "REVIEWER", "active": false }
+
+### 13. Update Karthik to Asha's email -> 409 EMAIL_EXISTS
+PUT {{base}}/6744b0a1f1a2b3c4d5e6f005
+Content-Type: application/json
+
+{ "name": "Karthik Raj", "email": "asha@approvalflow.test", "role": "USER" }
+
+### 14. Delete Suresh -> 200 "User deleted"
+DELETE {{base}}/6744b0a1f1a2b3c4d5e6f007
+
+### 15. Get Suresh again -> 404 NOT_FOUND
+GET {{base}}/6744b0a1f1a2b3c4d5e6f007
+
+### 16. Broken JSON -> 400 MALFORMED_REQUEST
+POST {{base}}
+Content-Type: application/json
+
+{ "name": 
+
+### 17. Not JSON -> 415 UNSUPPORTED_MEDIA_TYPE
+POST {{base}}
+Content-Type: text/plain
+
+hello
+
+### 18. Wrong method -> 405 METHOD_NOT_ALLOWED
+PATCH {{base}}
+
+### 19. URL typo -> 404 NOT_FOUND, still in the envelope
+GET http://localhost:8080/api/usres
+
+### ---------------------------------------------------------------- new in Stage 4
+
+### 20. Page size 3 -> content has 3 users, totalPages 3 (with 7 users)
+GET {{base}}?size=3
+
+### 21. The next page (pages start at 0)
+GET {{base}}?size=3&page=1
+
+### 22. Newest first
+GET {{base}}?sort=createdAt,desc
+
+### 23. Two sort keys: role, then name
+GET {{base}}?sort=role,asc&sort=name,asc
+
+### 24. Search in name or email, ignoring case -> Karthik Raj, Ravi Kumar (and Lakshmi Rao if you ran call 8)
+GET {{base}}?q=RA
+
+### 25. Search + filter + paging together
+GET {{base}}?q=reviewer&role=REVIEWER&size=1
+
+### 26. Unknown sort field -> 400 VALIDATION_FAILED (field "sort")
+GET {{base}}?sort=passwordHash
+
+### 27. Statistics (aggregation): total and active users per role
+GET {{base}}/stats
+
+### 28. Stop MongoDB, then call this -> 503 DATABASE_UNAVAILABLE after about 5 seconds. Start MongoDB again -> 200.
+GET {{base}}

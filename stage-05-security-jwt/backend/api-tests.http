@@ -1,0 +1,159 @@
+### Stage 5 API tests
+### Open in IntelliJ IDEA (built in) or VS Code with the "REST Client" extension and click "Send Request".
+### MongoDB and the app must be running: ./mvnw spring-boot:run   (JWT_SECRET must be set in .env)
+###
+### HOW LOGIN WORKS HERE: both clients keep cookies between requests, like a browser.
+### Send a LOGIN request once; every request after it carries the access_token cookie.
+### To switch user, just send another LOGIN request. All sample users: password Password@123.
+
+@api = http://localhost:8080/api
+
+############################################################ 1. Not logged in
+
+### 1.1 Any protected call without a token -> 401 UNAUTHORIZED (common envelope)
+POST {{api}}/auth/logout
+
+### 1.2 Register a new account -> 201, role is always USER (the "role" field is ignored)
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "name": "Lakshmi Rao", "email": "lakshmi@approvalflow.test", "password": "Secret123", "role": "ADMIN" }
+
+### 1.3 Register the same email again (any case) -> 409 EMAIL_EXISTS
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "name": "Lakshmi Again", "email": "LAKSHMI@approvalflow.test", "password": "Secret123" }
+
+### 1.4 Weak password -> 400 (field "password")
+POST {{api}}/auth/register
+Content-Type: application/json
+
+{ "name": "Weak", "email": "weak@approvalflow.test", "password": "password" }
+
+### 1.5 Wrong password -> 401 BAD_CREDENTIALS ("Invalid email or password")
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "asha@approvalflow.test", "password": "WrongPass1" }
+
+### 1.6 Unknown email -> exactly the same 401 (the API does not reveal which emails exist)
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "nobody@approvalflow.test", "password": "WrongPass1" }
+
+### 1.7 Inactive account -> 403 ACCOUNT_INACTIVE
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "suresh@approvalflow.test", "password": "Password@123" }
+
+############################################################ 2. As Asha (USER)
+
+### 2.1 LOGIN as Asha -> 200, token in body AND Set-Cookie: access_token=...; HttpOnly; SameSite=Lax
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "asha@approvalflow.test", "password": "Password@123" }
+
+### 2.2 Who am I? -> 200 (the cookie from 2.1 is sent automatically)
+GET {{api}}/auth/me
+
+### 2.3 My own account by id -> 200 (no passwordHash in the response)
+GET {{api}}/users/6744b0a1f1a2b3c4d5e6f004
+
+### 2.4 Someone else's account -> 403 NOT_OWNER (layer 3: UserService)
+GET {{api}}/users/6744b0a1f1a2b3c4d5e6f005
+
+### 2.5 List all users as USER -> 403 "...perform this action" (layer 2: @PreAuthorize)
+GET {{api}}/users
+
+### 2.6 Statistics as USER -> 403 "...access this resource." (layer 1: URL rule in SecurityConfig)
+GET {{api}}/users/stats
+
+### 2.7 Make myself an ADMIN -> 403 (only an ADMIN may create users)
+POST {{api}}/users
+Content-Type: application/json
+
+{ "name": "Asha Boss", "email": "asha.boss@approvalflow.test", "role": "ADMIN", "password": "Secret123" }
+
+### 2.8 LOGOUT -> 200, the token is blocked and the cookie is cleared (Max-Age=0)
+POST {{api}}/auth/logout
+
+### 2.9 Same call again -> 401 (no cookie any more)
+GET {{api}}/auth/me
+
+############################################################ 3. As Ravi (REVIEWER)
+
+### 3.1 LOGIN as Ravi
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "ravi.reviewer@approvalflow.test", "password": "Password@123" }
+
+### 3.2 Own account -> 200; Meena's -> 403 NOT_OWNER. REVIEWER has no extra rights over users.
+GET {{api}}/users/6744b0a1f1a2b3c4d5e6f002
+
+###
+GET {{api}}/users/6744b0a1f1a2b3c4d5e6f003
+
+############################################################ 4. As Priya (ADMIN): the Stage 4 API
+
+### 4.1 LOGIN as Priya
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "admin@approvalflow.test", "password": "Password@123" }
+
+### 4.2 All users, newest login first (no passwordHash in the response)
+GET {{api}}/users?sort=lastLoginAt,desc
+
+### 4.3 Reviewers only, search by part of the name
+GET {{api}}/users?role=REVIEWER&q=ra
+
+### 4.4 Sorting by passwordHash is refused -> 400 (field "sort")
+GET {{api}}/users?sort=passwordHash,asc
+
+### 4.5 Statistics -> 200
+GET {{api}}/users/stats
+
+### 4.6 Create a REVIEWER with a password -> 201. Then log in as arjun.reviewer@ / Welcome123 (call 4.10).
+POST {{api}}/users
+Content-Type: application/json
+
+{ "name": "Arjun Das", "email": "arjun.reviewer@approvalflow.test", "role": "REVIEWER", "password": "Welcome123" }
+
+### 4.7 Create without a password -> 400 (field "password")
+POST {{api}}/users
+Content-Type: application/json
+
+{ "name": "No Password", "email": "nopass@approvalflow.test", "role": "USER" }
+
+### 4.8 Reset Karthik's password (PUT with "password") -> 200; his old password stops working
+PUT {{api}}/users/6744b0a1f1a2b3c4d5e6f005
+Content-Type: application/json
+
+{ "name": "Karthik Raj", "email": "karthik@approvalflow.test", "role": "USER", "password": "NewPass456" }
+
+### 4.9 Demote myself -> 409 SELF_MODIFICATION (and DELETE of my own id is refused the same way)
+PUT {{api}}/users/6744b0a1f1a2b3c4d5e6f001
+Content-Type: application/json
+
+{ "name": "Priya Sharma", "email": "admin@approvalflow.test", "role": "USER" }
+
+### 4.10 LOGIN as the new reviewer from 4.6 -> 200, role REVIEWER
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "arjun.reviewer@approvalflow.test", "password": "Welcome123" }
+
+############################################################ 5. Bearer header instead of the cookie
+### Paste data.accessToken from any login response below, then send 5.1.
+### Swagger, Postman and mobile apps work this way.
+
+@token = paste-a-token-here
+
+### 5.1 -> 200 with a valid token; 401 "Invalid token." if you change one character
+GET {{api}}/auth/me
+Authorization: Bearer {{token}}

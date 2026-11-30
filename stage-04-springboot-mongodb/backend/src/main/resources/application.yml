@@ -1,0 +1,46 @@
+spring:
+  application:
+    name: approval-workflow-api
+  config:
+    # Read KEY=VALUE pairs from backend/.env if the file exists (it is git-ignored).
+    # Copy .env.example to .env and edit it; real environment variables still win.
+    import: optional:file:.env[.properties]
+
+  mongodb:
+    # Secrets and per-machine settings come from the environment (NFR-03).
+    # The default works for a local MongoDB with no password.
+    # serverSelectionTimeoutMS=5000: if MongoDB is down, fail in 5 s instead of the default 30 s.
+    uri: ${MONGODB_URI:mongodb://localhost:27017/approval_workflow_stage4?serverSelectionTimeoutMS=5000}
+
+  data:
+    web:
+      pageable:
+        default-page-size: 10
+        max-page-size: 100      # ?size=5000 is quietly reduced to 100
+
+server:
+  port: ${PORT:8080}
+  error:
+    include-stacktrace: never   # never leak stack traces to clients
+
+app:
+  seed:
+    # IF_EMPTY: load the 7 sample users when the users collection is empty
+    # ALWAYS:   drop and reload on every start   |   OFF: never touch the data
+    mode: ${SEED_MODE:IF_EMPTY}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+    try-it-out-enabled: true
+    display-request-duration: true
+
+logging:
+  level:
+    com.fsd.approvalworkflow: INFO
+    # Uncomment to see every query Spring sends to MongoDB:
+    # org.springframework.data.mongodb.core.MongoTemplate: DEBUG
