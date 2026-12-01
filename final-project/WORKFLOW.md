@@ -15,13 +15,20 @@
 10. [The screens, by role](#10-the-screens-by-role)
 11. [Which collections each action writes](#11-which-collections-each-action-writes)
 
-The diagrams are Mermaid: they render on GitHub, in IntelliJ's Markdown preview, in VS Code with a Mermaid preview extension, and at https://mermaid.live (which can also export PNG/SVG for slides).
+Each diagram is an image in [workflow-diagrams/](workflow-diagrams/), so it shows in any Markdown viewer. Click **Open full size** under a diagram to zoom in, or use the SVG files directly in slides. Under each image, **Edit the diagram** holds its Mermaid source: to change a diagram, edit the code, paste it into https://mermaid.live, export it with **Actions → SVG**, and replace the file with the same name.
 
 ---
 
 ## 1. The big picture
 
 Four actors use one system. Three are people who log in; the fourth is the server's own scheduler, which watches the clock.
+
+![Architecture: the four actors, the React app, the Spring Boot layers and the MongoDB collections](workflow-diagrams/01-big-picture.svg)
+
+[Open full size](workflow-diagrams/01-big-picture.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
 
 ```mermaid
 flowchart LR
@@ -64,11 +71,20 @@ flowchart LR
     JOBS --> C3
 ```
 
+</details>
+
 ---
 
 ## 2. The request lifecycle
 
 Six statuses, plus two flags (`archived`, `deleted`) that freeze a request. Each arrow is one row of the transition table in `WorkflowPolicy`, or one SYSTEM job.
+
+![Request lifecycle state machine: DRAFT, PENDING, ESCALATED, APPROVED, REJECTED, CLOSED, archived and deleted](workflow-diagrams/02-request-lifecycle.svg)
+
+[Open full size](workflow-diagrams/02-request-lifecycle.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
 
 ```mermaid
 stateDiagram-v2
@@ -98,6 +114,8 @@ stateDiagram-v2
     ARCHIVED --> [*]
     DELETED --> [*]
 ```
+
+</details>
 
 **Rules the diagram encodes** (Stage 1 business rules):
 
@@ -139,6 +157,13 @@ Every status change is a **guarded update**: the filter repeats the status and t
 
 The happy path of REQ-2026-000003 ("New laptop for data team"), plus the SYSTEM steps that follow later.
 
+![Sequence: one request from creation to approval, then auto-close and auto-archive](workflow-diagrams/03-end-to-end.svg)
+
+[Open full size](workflow-diagrams/03-end-to-end.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -178,6 +203,8 @@ sequenceDiagram
     SYS->>DB: CLOSED 30+ days ago → archived = true, audit
 ```
 
+</details>
+
 **If Ravi does not decide in time** (steps 16–20 never happen): when `sla.dueAt` passes, the escalation job moves the request to **ESCALATED** and sets `sla.breached = true`. From then on, Ravi's buttons are gone and Priya (ADMIN) sees APPROVE / REJECT.
 
 ---
@@ -185,6 +212,13 @@ sequenceDiagram
 ## 5. Inside SUBMIT
 
 `WorkflowService.submit`: two documents change (the user's counter and the request), kept consistent **without a transaction** by reserve → act → compensate (Stage 2, script 05).
+
+![Flowchart of SUBMIT: every check, the slot reservation, reviewer assignment and compensation](workflow-diagrams/04-submit.svg)
+
+[Open full size](workflow-diagrams/04-submit.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
 
 ```mermaid
 flowchart TD
@@ -213,11 +247,20 @@ flowchart TD
     N --> OK([200: the request, now PENDING])
 ```
 
+</details>
+
 ---
 
 ## 6. Inside APPROVE / REJECT
 
 `WorkflowPolicy.require` checks in the Stage 1 order: **role → scope → archived → status**. The first failing check decides the error, so a USER gets "wrong role" without ever learning whether the request exists in another state.
+
+![Flowchart of APPROVE and REJECT: role, scope, archived and status checks with their errors](workflow-diagrams/05-approve-reject.svg)
+
+[Open full size](workflow-diagrams/05-approve-reject.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
 
 ```mermaid
 flowchart TD
@@ -241,6 +284,8 @@ flowchart TD
     I --> J([200: APPROVED or REJECTED])
 ```
 
+</details>
+
 A REJECT without a reason (10 to 500 characters) never gets this far: `RejectPayload` validation answers `400 VALIDATION_FAILED` first.
 
 ---
@@ -249,25 +294,41 @@ A REJECT without a reason (10 to 500 characters) never gets this far: `RejectPay
 
 `JobScheduler` runs `WorkflowJobs.runAll()` every `app.jobs.interval-ms` (60 s by default; 20 s in the demo). An ADMIN can also run it at once from **Settings → Run jobs now** (`POST /api/admin/jobs/run`). All times are **server time**.
 
+![The three SYSTEM jobs: escalate, auto-close, auto-archive](workflow-diagrams/06-system-jobs.svg)
+
+[Open full size](workflow-diagrams/06-system-jobs.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
+
 ```mermaid
-flowchart TD
-    T(["Every 60 s, or ADMIN: Run jobs now"]) --> J1
-    subgraph J1["1. Escalate (FR-SLA-02)"]
-        E1["find PENDING, not deleted,<br/>sla.dueAt < now"] --> E2["for each: guarded update on status + version<br/>→ ESCALATED, escalatedAt = now,<br/>sla.breached = true, breachedAt = now<br/>history ESCALATED by System"]
-        E2 --> E3[audit REQUEST_ESCALATED, actor SYSTEM]
+flowchart LR
+    T(["Every 60 s,<br/>or ADMIN: Run jobs now"]) --> ESC
+
+    subgraph ESC["1 · Escalate (FR-SLA-02)"]
+        direction TB
+        E1["find PENDING, not deleted,<br/>sla.dueAt is before now"] --> E2["guarded update on status + version<br/>→ ESCALATED, escalatedAt = now,<br/>sla.breached = true, breachedAt = now,<br/>history ESCALATED by System"]
+        E2 --> E3["audit REQUEST_ESCALATED<br/>actor SYSTEM"]
     end
-    J1 --> J2
-    subgraph J2["2. Auto-close (FR-SLA-03)"]
-        C1["find APPROVED or REJECTED,<br/>decision.at < now − autoCloseAfterDays"] --> C2["→ CLOSED, closedAt = now<br/>history CLOSED by System"]
-        C2 --> C3[audit REQUEST_CLOSED]
+
+    subgraph CLO["2 · Auto-close (FR-SLA-03)"]
+        direction TB
+        C1["find APPROVED or REJECTED,<br/>decided more than autoCloseAfterDays ago"] --> C2["→ CLOSED, closedAt = now,<br/>history CLOSED by System"]
+        C2 --> C3["audit REQUEST_CLOSED"]
     end
-    J2 --> J3
-    subgraph J3["3. Auto-archive (FR-SLA-04)"]
-        R1["find CLOSED, not archived,<br/>closedAt < now − archiveAfterDays"] --> R2["→ archived = true, archivedAt = now<br/>history ARCHIVED by System"]
-        R2 --> R3[audit REQUEST_ARCHIVED]
+
+    subgraph ARC["3 · Auto-archive (FR-SLA-04)"]
+        direction TB
+        R1["find CLOSED, not archived,<br/>closed more than archiveAfterDays ago"] --> R2["→ archived = true, archivedAt = now,<br/>history ARCHIVED by System"]
+        R2 --> R3["audit REQUEST_ARCHIVED"]
     end
-    J3 --> REP(["JobReport: request numbers escalated, closed, archived"])
+
+    ESC -- then --> CLO
+    CLO -- then --> ARC
+    ARC --> REP(["JobReport: request numbers<br/>escalated, closed, archived"])
 ```
+
+</details>
 
 **The SLA clock**, from `workflow_config` (changeable by an ADMIN in Settings):
 
@@ -283,6 +344,13 @@ flowchart TD
 ---
 
 ## 8. Login, a protected call, logout
+
+![Sequence: login, a protected call through the JWT filter, logout](workflow-diagrams/07-login-logout.svg)
+
+[Open full size](workflow-diagrams/07-login-logout.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
 
 ```mermaid
 sequenceDiagram
@@ -315,6 +383,8 @@ sequenceDiagram
     Note over DB: the TTL index removes the revoked_tokens row when the token would have expired anyway
 ```
 
+</details>
+
 A missing, tampered, expired or revoked token never reaches a controller: the filter leaves the request anonymous and the API answers `401` in the common envelope. The React client's interceptor then sends the user back to the login page.
 
 ---
@@ -323,8 +393,15 @@ A missing, tampered, expired or revoked token never reaches a controller: the fi
 
 What happens to every request, success or error. Example: `POST /api/requests/{id}/approve`.
 
+![One HTTP call through the backend layers and where each error comes from](workflow-diagrams/08-backend-layers.svg)
+
+[Open full size](workflow-diagrams/08-backend-layers.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
+
 ```mermaid
-flowchart LR
+flowchart TB
     IN([HTTP request]) --> CORS[CORS check]
     CORS --> JWT["JwtAuthenticationFilter<br/>who is calling?"]
     JWT --> URL{"URL rules<br/>SecurityConfig"}
@@ -343,6 +420,8 @@ flowchart LR
     GEH["GlobalExceptionHandler"] --> ERR(["4xx / 5xx ApiResponse.error<br/>{ success: false, code, message, errors }"])
 ```
 
+</details>
+
 Every answer, success or error, has the same envelope: `success, status, code, message, data, errors, timestamp, path`.
 
 ---
@@ -350,6 +429,13 @@ Every answer, success or error, has the same envelope: `success, status, code, m
 ## 10. The screens, by role
 
 The React routes from `App.jsx`. The menu hides pages from the wrong role, but that is only for a clean UI: the server checks every call again.
+
+![The React screens and who can open them](workflow-diagrams/09-screens.svg)
+
+[Open full size](workflow-diagrams/09-screens.svg)
+
+<details>
+<summary>Edit the diagram (Mermaid source)</summary>
 
 ```mermaid
 flowchart TD
@@ -373,6 +459,8 @@ flowchart TD
     class AU,AS,AA admin
     class L,REG,D,RL,RD all
 ```
+
+</details>
 
 Green: everyone (after login, for the inner pages). Blue: USER only. Pink: ADMIN only.
 

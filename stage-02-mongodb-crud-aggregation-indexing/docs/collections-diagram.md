@@ -13,6 +13,21 @@ The approval workflow stores everything in **6 collections** in the `approval_wo
 
 `revoked_tokens` has no sample file on purpose: it starts empty. Stage 2 creates it in `scripts/07-indexes.js` (its indexes) and in the delete examples of [00-crud-basics.md](00-crud-basics.md).
 
+## Why each collection exists
+
+Each collection answers one question the application must answer. If you removed it, something would break or become impossible.
+
+| Collection | Why it exists (its job) | Without it | Written when | Read when |
+|---|---|---|---|---|
+| `users` | Knows **who** can log in, with which **role**, and whether the account is active. Also keeps each USER's count of open requests (the active-request limit). | No login, no roles, no way to say who created or decided a request. | register; ADMIN changes role or status; login (`lastLoginAt`); submit / decide (`activeRequestCount`) | every API call (the security filter re-reads the role); login; choosing a reviewer |
+| `requests` | The **heart of the system**: the thing being approved, its current status, and its whole story (SLA, decision, history) in one document. | There is nothing to approve. | create, edit, delete, submit, approve, reject, close, archive; the SYSTEM jobs | every list, the detail page, the dashboard, the jobs |
+| `audit_logs` | A permanent, **never-changing** record of who did what and when, across the whole system: requests, logins, user changes, settings. | Nobody can answer "who changed this, and when?". Logins and settings changes would leave no trace at all, because they are not part of any request. | after every important action (append-only: never updated, never deleted) | the ADMIN audit page; investigations |
+| `workflow_config` | **Settings an ADMIN can change without a new release**: SLA hours per priority, the active-request limit, auto-close and archive days. | These numbers would be hard-coded in Java, and every change would need a developer and a redeploy. | ADMIN saves Settings | every SUBMIT (SLA and limit); every job run (close and archive days) |
+| `counters` | Gives **short, sequential, readable request numbers** (`REQ-2026-000014`) without duplicates. MongoDB has no auto-increment. | Numbers from `countDocuments() + 1` would repeat when two users create at the same moment; `ObjectId`s are unique but unreadable for people. | each new request (atomic `$inc`) | each new request |
+| `revoked_tokens` | Makes **logout** work. A JWT stays valid until it expires, so the server keeps a short list of tokens that were logged out. A TTL index deletes each entry when its token would have expired anyway. | A stolen or logged-out token would keep working until it expires. | logout | every API call (the security filter checks it) |
+
+**Why `history` is not a collection of its own** but `audit_logs` is: `history` holds only status changes of one request, is small (at most 6 entries) and is always shown with that request, so it lives inside it. `audit_logs` covers everything (also logins and settings), grows forever and must never change, so it gets its own collection.
+
 ---
 
 ## The diagram
@@ -23,7 +38,18 @@ The approval workflow stores everything in **6 collections** in the `approval_wo
 - A **solid line** means **embedded**: the data is stored *inside* the parent document. No join is needed.
 - A **dashed line** means **reference**: a field holds the `_id` (or another key) of a document in another collection. Reading the other side needs a second query or a `$lookup`.
 - The symbols at the line ends are the counts: `||` exactly one, `o|` zero or one, `|{` one or more, `o{` zero or more.
+- Each line's label starts with its **type**: `1:1` or `1:M`. The one **M:M** relation (users ↔ requests) is the pair of lines that meet at `request_history_entry`; see [the M:M explanation](#11-1m-and-mm-in-this-project).
 - `PK` = primary key (`_id`), `FK` = holds a reference, `UK` = unique index.
+
+
+![Collections and relations of the approval workflow: users, requests, audit_logs, workflow_config, counters, revoked_tokens](collections-diagram.svg)
+
+The picture above is the file [collections-diagram.svg](collections-diagram.svg) next to this page. Open it on its own and zoom in to read the field names; it works in any browser or image viewer.
+
+<details>
+<summary><b>Edit the diagram</b> (Mermaid source)</summary>
+
+The image was made from this Mermaid code. To change the diagram: edit the code, paste it into https://mermaid.live, then use <b>Actions → SVG</b> to download it and replace <code>collections-diagram.svg</code>. Viewers with Mermaid support (GitHub, IntelliJ, VS Code with the "Markdown Preview Mermaid Support" extension) also draw it directly from the code below.
 
 ```mermaid
 erDiagram
@@ -128,42 +154,78 @@ erDiagram
         date expiresAt "TTL index deletes the row"
     }
 
-    REQUESTS ||--|| user_ref : "createdBy (embedded)"
-    REQUESTS ||--o| user_ref : "assignedReviewer (embedded)"
-    REQUESTS ||--o| request_sla : "sla (embedded)"
-    REQUESTS ||--o| request_decision : "decision (embedded)"
-    REQUESTS ||--|{ request_history_entry : "history[] (embedded)"
+    REQUESTS ||--|| user_ref : "1:1 · createdBy (embedded)"
+    REQUESTS ||--o| user_ref : "1:1 · assignedReviewer (embedded)"
+    REQUESTS ||--o| request_sla : "1:1 · sla (embedded)"
+    REQUESTS ||--o| request_decision : "1:1 · decision (embedded)"
+    REQUESTS ||--|{ request_history_entry : "1:M · history[] (embedded)"
 
-    USERS ||..o{ user_ref : "referenced by userId"
-    USERS |o..o{ request_decision : "by.userId"
-    USERS |o..o{ request_history_entry : "performedBy.userId"
-    USERS |o..o{ AUDIT_LOGS : "actor.userId"
-    REQUESTS ||..o{ AUDIT_LOGS : "entityId = requestNo"
-    USERS ||..o{ REVOKED_TOKENS : "userId"
-    USERS |o..o{ WORKFLOW_CONFIG : "updatedBy.userId"
-    WORKFLOW_CONFIG ||..o{ REQUESTS : "slaHours read at SUBMIT"
-    COUNTERS ||..o{ REQUESTS : "seq gives requestNo"
+    USERS ||..o{ user_ref : "1:M · createdBy / assignedReviewer userId"
+    USERS |o..o{ request_decision : "1:M · decision.by.userId"
+    USERS |o..o{ request_history_entry : "1:M · performedBy.userId"
+    USERS |o..o{ AUDIT_LOGS : "1:M · actor.userId"
+    REQUESTS ||..o{ AUDIT_LOGS : "1:M · entityId = requestNo"
+    USERS ||..o{ REVOKED_TOKENS : "1:M · userId"
+    USERS |o..o{ WORKFLOW_CONFIG : "1:1 in practice · updatedBy.userId"
+    WORKFLOW_CONFIG ||..o{ REQUESTS : "1:M · slaHours copied at SUBMIT"
+    COUNTERS ||..o{ REQUESTS : "1:M · seq gives requestNo"
 ```
 
-The diagram renders in GitHub, in VS Code's Markdown preview (with the "Markdown Preview Mermaid Support" extension) and in IntelliJ's Markdown preview. To view it anywhere else, paste the block into https://mermaid.live.
+</details>
 
 ---
 
 ## Every relation, one row each
 
-| From | Field | To | Kind | Count | Example in the data |
-|---|---|---|---|---|---|
-| `requests` | `createdBy` `{ userId, name }` | `users._id` | **extended reference** (id + a copy of the name) | each request has 1 creator; a user has 0..many requests | Asha created 5 requests |
-| `requests` | `assignedReviewer` `{ userId, name }` | `users._id` | extended reference, `null` while DRAFT | 0..1 reviewer per request | Ravi 5, Meena 5; the 3 DRAFTs have none |
-| `requests` | `decision.by.userId` | `users._id` | reference inside an embedded object | 0..1 | 000008 was decided by Priya (ADMIN) |
-| `requests` | `history[].performedBy.userId` | `users._id` | reference inside an embedded array; `null` for SYSTEM | 1..many entries per request | 000001 has 5 entries, 2 by SYSTEM |
-| `requests` | `sla`, `decision`, `history` | (inside the request) | **embedded** | | never read without their request |
-| `audit_logs` | `actor.userId` | `users._id` | reference; `null` for SYSTEM and failed logins | 0..1 | |
-| `audit_logs` | `entityType` + `entityId` | `requests.requestNo`, `users._id` (as text) or `workflow_config._id` | **polymorphic** link: `entityType` says which collection | 0..1 | `REQUEST` + `"REQ-2026-000003"`, `USER` + `"6744b0a1f1a2b3c4d5e6f004"`, `CONFIG` + `"WORKFLOW"` |
-| `revoked_tokens` | `userId` | `users._id` | reference | a user has 0..many | (empty until Stage 5) |
-| `workflow_config` | `updatedBy.userId` | `users._id` | extended reference | 0..1 | last changed by Priya |
-| `requests` | `sla.dueAt` | `workflow_config.slaHours` | **value copied** at SUBMIT, no stored link | | changing the config later does not move existing deadlines |
-| `requests` | `requestNo` | `counters.seq` | **value generated** by an atomic `$inc`, no stored link | | counter at 13 = last number REQ-2026-000013 |
+**Type** is the cardinality: **1:1** (one to one), **1:M** (one to many) or **M:M** (many to many), read from left to right in the "Relation" column. The next section explains each type with an example.
+
+**Implemented as** says how the link is actually stored in the document. There are four ways in this project:
+
+| Style | What is stored | Example | Read the other side with |
+|---|---|---|---|
+| **Embedded → nested** | the related data itself, as a nested object or array, **inside** the parent document | `sla: { … }`, `history: [ … ]` | nothing: it comes with the parent (one `findOne`) |
+| **Reference → ObjectId** | the other document's `_id`, as an `ObjectId`; often with a copy of a few fields (*extended reference*) so lists need no join | `createdBy: { userId: ObjectId("…"), name: "…" }` | a second query by `_id`, or `$lookup` |
+| **Reference → string** | a key that is not an `ObjectId` (a request number, or an id stored as text) | `entityId: "REQ-2026-000003"` | a query on that key (`requestNo`), chosen by `entityType` |
+| **No link** (value copied / generated) | only the resulting value; nothing points back | `sla.dueAt`, `requestNo` | not needed: the value is already in the document |
+
+`ObjectId("…f004")` is short for `ObjectId("6744b0a1f1a2b3c4d5e6f004")` (Asha); the people's full ids are in [00-crud-basics.md](00-crud-basics.md), section 2.
+
+| # | Relation | Type | Field | Implemented as (in the document) | Count | Example in the data |
+|---|---|---|---|---|---|---|
+| 1 | users → requests (creator) | **1:M** | `requests.createdBy` `{ userId, name }` | **Reference → ObjectId** (extended: the id plus a copy of the name)<br>`createdBy: { userId: ObjectId("…f004"), name: "Asha Nair" }` | each request has exactly 1 creator; a user has 0..many | Asha created 5 requests; reviewers and the admin created none |
+| 2 | users → requests (reviewer) | **1:M** | `requests.assignedReviewer` `{ userId, name }` | **Reference → ObjectId** (extended), `null` while DRAFT<br>`assignedReviewer: { userId: ObjectId("…f002"), name: "Ravi Kumar" }` | a request has 0..1 reviewer at a time; a reviewer has 0..many | Ravi 5, Meena 5; the 3 DRAFTs have none |
+| 3 | users → requests (decider) | **1:M** | `requests.decision.by.userId` | **Reference → ObjectId**, inside an embedded object<br>`decision: { by: { userId: ObjectId("…f001"), name: "Priya Sharma", role: "ADMIN" }, … }` | a request is decided 0..1 times; a person decides 0..many | 000008 was decided by Priya (ADMIN) |
+| 4 | requests → SLA | **1:1** | `requests.sla` | **Embedded → nested object**<br>`sla: { dueAt: ISODate("…"), breached: false, breachedAt: null }` | 0..1: `null` until SUBMIT | |
+| 5 | requests → decision | **1:1** | `requests.decision` | **Embedded → nested object**, `null` until decided<br>`decision: { outcome: "APPROVED", by: {…}, reason: "…", at: ISODate("…") }` | 0..1: `null` until decided | 7 of 13 requests are decided |
+| 6 | requests → history entries | **1:M** | `requests.history[]` | **Embedded → nested array** of objects<br>`history: [ { action: "CREATED", … }, { action: "SUBMITTED", … } ]` | 1..6 entries per request (always at least CREATED) | 000001 has 5 entries |
+| 7 | users → history entries | **1:M** | `history[].performedBy.userId` | **Reference → ObjectId**, inside each array element; `null` for System<br>`history: [ { performedBy: { userId: ObjectId("…f004"), name: "Asha Nair", role: "USER" } } ]` | an entry has 0..1 user; a user performs 0..many | 000001: 2 of its 5 entries were done by SYSTEM |
+| 8 | users ↔ requests (who worked on what) | **M:M** | through `history[].performedBy` | **Embedded array + an ObjectId in each element**: the array is the "junction table"<br>`history: [ { action: "APPROVED", performedBy: { userId: ObjectId("…f003") } }, … ]` | a request is handled by many people; a person handles many requests | 000012 was handled by Asha, Meena and Priya; Asha appears in 5 requests |
+| 9 | users → audit entries | **1:M** | `audit_logs.actor.userId` | **Reference → ObjectId** (extended with email and role); `null` for SYSTEM and failed logins<br>`actor: { userId: ObjectId("…f004"), email: "asha@…", role: "USER" }` | an entry has 0..1 user; a user has 0..many entries | 8 entries have no user |
+| 10 | requests → audit entries | **1:M** | `audit_logs.entityType` + `entityId` | **Reference → string**, not an ObjectId: a *polymorphic* link where `entityType` says which collection<br>`entityType: "REQUEST", entityId: "REQ-2026-000003"` | an entry points to 0..1 record; a request has 1..many entries | 000008 has 5 audit entries |
+| 11 | users → revoked tokens | **1:M** | `revoked_tokens.userId` | **Reference → ObjectId**<br>`userId: ObjectId("…f004")` | a token belongs to 1 user; a user has 0..many | (empty until Stage 5) |
+| 12 | users → settings | **1:M in the model, 1:1 in practice** | `workflow_config.updatedBy.userId` | **Reference → ObjectId** (extended)<br>`updatedBy: { userId: ObjectId("…f001"), name: "Priya Sharma" }` | there is only one settings document | last changed by Priya |
+| 13 | settings → requests | **1:M, value copied** | `requests.sla.dueAt` from `workflow_config.slaHours` | **No link: value copied** (a date) at SUBMIT<br>`sla: { dueAt: ISODate("…") }` = submittedAt + `slaHours.MEDIUM` (48 h) | one config sets the deadline of many requests | changing the config later does not move existing deadlines |
+| 14 | counter → requests | **1:M, value generated** | `requests.requestNo` from `counters.seq` | **No link: value generated** (a string) from the counter<br>`requestNo: "REQ-2026-000014"` ← `counters: { _id: "requestNo-2026", seq: 14 }` | one counter per year numbers many requests | counter at 13 = last number REQ-2026-000013 |
+
+---
+
+## 1:1, 1:M and M:M in this project
+
+| Type | Meaning | Example here | How MongoDB stores it | In the diagram (line ends) |
+|---|---|---|---|---|
+| **1:1** | one A has at most one B, and one B belongs to one A | a request and its **decision** | **embedded object** inside the request (`decision: {...}`): no second collection, no join | `\|\|` on one side, `o\|` (zero or one) on the other |
+| **1:M** | one A has many B; each B belongs to one A | a user and the requests they **created** | a **reference** on the "many" side: each request stores `createdBy.userId` | `\|\|` on the "one" side, `o{` (zero or more) or `\|{` (one or more) on the "many" side |
+| **1:M** (embedded) | one A has many small B that are always read with A | a request and its **history** entries | an **embedded array** inside the "one" side (`history: [...]`) | `\|{` on the entries' side |
+| **M:M** | one A has many B, and one B has many A | **users and requests**: a request is handled by several people, a person handles several requests | no separate collection: the embedded `history` array pairs one request with one user per entry, exactly like a junction table in SQL | not drawn as one line: it is the combination of lines 6 and 7 (request → history entries ← users) |
+
+**Rules of thumb you can reuse in your own FSD project**
+
+- **1:1** → embed it, unless the part is big or read on its own.
+- **1:M with few "many"** (a handful, always shown with the parent) → embed an array: `history`.
+- **1:M with many or unbounded "many"** → store a reference on the "many" side: `requests.createdBy.userId`, `audit_logs.actor.userId`.
+- **M:M** → in SQL you need a junction table. In MongoDB, either store an array of ids on one side (e.g. a course with `studentIds: [...]`), or, as here, an array of small objects that also carry details of the link (who, what, when).
+
+**Why reviewer ↔ request is 1:M, not M:M:** a request has **one** reviewer at a time. Reassigning replaces it, and only the audit log remembers the previous one. If a request could have several reviewers at once (a panel), it would become M:M and `assignedReviewer` would become an array.
 
 ---
 
